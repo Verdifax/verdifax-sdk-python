@@ -68,7 +68,10 @@ SIGNAL_KINDS = (
     # A restore from backup made one of the account's chains skip places
     # its entries may have held; the gap is sealed and on the public log.
     "chain.gap",
-    # A successful run, so the feed is a complete account ledger.
+    # A successful run, so the feed is a complete account ledger. From
+    # round 64 its entry carries setup_hash, the run's setup fingerprint,
+    # when the policy in force watches the setup, and so does a refused
+    # run's receipt context when the watch counts refused runs.
     "run.sealed",
     # A sign-off or policy change the public log never confirmed: its place
     # in its chain is closed by a sealed, anchored record naming the entry
@@ -80,6 +83,23 @@ SIGNAL_KINDS = (
     # One of the account's records was deleted, by the owner or by Verdifax;
     # the tombstone stays in the feed.
     "run.deleted",
+    # Round 64, each only for an account that turned its feature on. The
+    # owner or Verdifax placed or lifted its own stop on the account
+    # (verdifax.account-stop.v1).
+    "account.stopped",
+    "account.resumed",
+    # A run's declared or attested AI setup differs from the one the
+    # policy's setup watch saw last (verdifax.setup-change.v1).
+    "setup.changed",
+    # The review date an activation's policy declares passed while it was
+    # in force (verdifax.policy-review-due.v1).
+    "review.due",
+    # The response target a policy declares passed with no sign-off of the
+    # kind it compares.
+    "signoff.target_passed",
+    # A sign-off refused because a stop refusing sign-offs stood
+    # (verdifax.signoff-refusal.v1); it never counts as an approval.
+    "signoff.refused",
 )
 # The statement a page that reaches the feed's end carries in ``head``.
 FEED_HEAD_FORM = "verdifax.feed-head.v1"

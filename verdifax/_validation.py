@@ -59,6 +59,10 @@ ATTESTED_CONTEXT_FIELDS = (
     "decision_kind",
     "decision_result",
     "decision_note",
+    # Round 64: the AI assistant's own declared name and version, as an MCP
+    # client gives them; sealed as declared, not verified.
+    "client_name",
+    "client_version",
 )
 # The values the orchestrator's policy_context accepts (policy_gate.go).
 POLICY_ACTOR_TYPES = ("agent", "user", "service", "system")
@@ -88,6 +92,7 @@ _POLICY_CONTEXT_FIELDS = frozenset(
         "object_id",
         "classification",
         "data_quality",
+        "data_use",
     }
 )
 _DATA_QUALITY_FIELDS = frozenset({"source", "as_of", "checks"})
@@ -322,8 +327,11 @@ def policy_context_block(context: Optional[Mapping[str, Any]]) -> Optional[dict[
     """Check a ``policy_context`` block and return a copy to send.
 
     The keys are ``actor_type``, ``mfa_satisfied``, ``session_age_seconds``,
-    ``object_type``, ``object_id``, ``classification`` and ``data_quality``,
-    all optional. ``data_quality`` is your declaration about the data the
+    ``object_type``, ``object_id``, ``classification``, ``data_quality`` and
+    ``data_use``, all optional. ``data_use`` is your declaration of the data
+    use the decision rests on, in your own codes (see
+    :func:`verdifax.validate_data_use`); Verdifax seals it as made and does
+    not check it. ``data_quality`` is your declaration about the data the
     decision used: ``source``, ``as_of`` and ``checks`` (each a ``name`` and a
     ``result`` of pass, fail or warn). ``None`` means no block.
 
@@ -343,6 +351,11 @@ def policy_context_block(context: Optional[Mapping[str, Any]]) -> Optional[dict[
     for name, value in context.items():
         if name == "data_quality":
             block[name] = _data_quality_block(value)
+            continue
+        if name == "data_use":
+            from ._round64 import validate_data_use
+
+            block[name] = validate_data_use(value)
             continue
         _policy_value(name, value)
         block[name] = value

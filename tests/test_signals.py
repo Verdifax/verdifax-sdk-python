@@ -434,6 +434,12 @@ def test_the_helpers_are_exported():
         "chain.interrupted",
         "account.changed",
         "run.deleted",
+        "account.stopped",
+        "account.resumed",
+        "setup.changed",
+        "review.due",
+        "signoff.target_passed",
+        "signoff.refused",
     )
 
 
@@ -444,14 +450,18 @@ def test_the_signal_kinds_are_the_servers_in_its_order():
     if not server.exists():
         pytest.skip("the orchestrator source is not beside this repository")
     text = server.read_text(encoding="utf-8")
-    names = dict(re.findall(r'^\s*(Signal\w+)\s*=\s*"([a-z]+\.[a-z]+)"', text, re.M))
+    names = dict(re.findall(r'^\s*(Signal\w+)\s*=\s*"([a-z_]+\.[a-z_]+)"', text, re.M))
     for path in server.parent.glob("*.go"):
         names.update(
-            re.findall(r'^\s*(Signal\w+)\s*=\s*"([a-z]+\.[a-z]+)"', path.read_text("utf-8"), re.M)
+            re.findall(r'^\s*(Signal\w+)\s*=\s*"([a-z_]+\.[a-z_]+)"', path.read_text("utf-8"), re.M)
         )
-    listed = re.search(r"var SignalKinds = \[\]string\{(.*?)\}", text, re.S)
-    assert listed is not None
-    order = [names[name.strip()] for name in listed.group(1).split(",") if name.strip()]
+    order = []
+    # The kinds the server emits today, then the round 64 kinds it keeps apart
+    # until its release setting accepts them (StagedSignalKinds).
+    for variable in ("SignalKinds", "StagedSignalKinds"):
+        listed = re.search(r"var %s = \[\]string\{(.*?)\}" % variable, text, re.S)
+        assert listed is not None, variable
+        order += [names[name.strip()] for name in listed.group(1).split(",") if name.strip()]
     assert SIGNAL_KINDS == tuple(order)
 
 
@@ -1969,8 +1979,23 @@ def test_the_readme_states_the_signal_feed_facts():
         assert f"`verdifax.{name}(" in section, name
 
 
-def test_the_changelog_opens_with_1_16_0_and_the_earlier_releases_follow():
+def test_the_changelog_opens_with_the_1_17_0_release_and_the_earlier_releases_follow():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    draft = changelog.split("\n## ", 2)[1]
+    assert draft.startswith("1.17.0\n")
+    for phrase in (
+        "stop_account",
+        "resume_account",
+        "SignOffRefusedError",
+        "hmac_sha256_reference",
+        "validate_data_use",
+        "client_name",
+        "allowed_tools",
+        "signoff.refused",
+        "verdifax-python/1.17.0",
+    ):
+        assert phrase in draft, phrase
+    changelog = "\n## ".join([changelog.split("\n## ", 2)[0], changelog.split("\n## ", 2)[2]])
     newest = changelog.split("\n## ", 2)[1]
     assert newest.startswith("1.16.0\n")
     for phrase in (

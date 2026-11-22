@@ -112,6 +112,47 @@ from ._signoffs import (
     submit_signoff_path,
     publication_path,
 )
+from ._summaries import (
+    RESPONSE_TIMES_PATH,
+    SUMMARIES_PATH,
+    PeriodSummary,
+    ResponseTimesReport,
+    SummaryAnswer,
+    pdf_bytes,
+    response_times_query,
+    response_times_report,
+    summary_answer,
+    summary_body,
+    summary_document,
+    summary_head_document,
+    summary_limit,
+    summary_list,
+    summary_path,
+)
+from ._round64 import (
+    check_client_fields,
+    ACCOUNT_RESUME_PATH,
+    ACCOUNT_RESUMED_CHANGE,
+    ACCOUNT_STOP_PATH,
+    ACCOUNT_STOPPED_CHANGE,
+    ALLOWED_TOOLS_HEADER,
+    DECIDED_BY_OWNER,
+    DECIDED_BY_VERDIFAX,
+    _reason,
+    account_stop_subject,
+    admin_stop_path,
+    allowed_tools_answer,
+    allowed_tools_from_header,
+    allowed_tools_list,
+    owner_key_id,
+    owner_stop_hold,
+    owner_stop_signature,
+    raise_signoff_refusal,
+    resume_body,
+    stop_answer,
+    stop_body,
+    stop_scope,
+)
 from ._signing import (
     ACCOUNT_REQUEST_KEY_PATH,
     REQUEST_KEY_PATH,
@@ -135,7 +176,7 @@ from .client import (
     VerdifaxClient,
     env_base_url,
 )
-from .exceptions import UnsupportedOperationError, ValidationError
+from .exceptions import APIError, UnsupportedOperationError, ValidationError
 from .jobs import AsyncJob
 from .models import (
     AccountRunsExport,
@@ -546,6 +587,12 @@ class AsyncVerdifaxClient:
         """Async version of :meth:`VerdifaxClient.get_stats`."""
         return await self._get_json("/stats")
 
+    async def get_allowed_tools(self) -> Optional[list[str]]:
+        """Async version of :meth:`VerdifaxClient.get_allowed_tools`: ``None`` when the key has no allowlist."""
+        response = await self._get("/stats")
+        parse_response(response)
+        return allowed_tools_from_header(response.headers.get(ALLOWED_TOOLS_HEADER))
+
     async def list_attestations(
         self, limit: Optional[int] = None, offset: Optional[int] = None, lenient: bool = False
     ) -> dict[str, Any]:
@@ -737,6 +784,144 @@ class AsyncVerdifaxClient:
         answer = await self._send_json("PUT", account_setting_path(setting), body)
         return account_setting_answer(answer, body, change, key)
 
+    # ── account stop (round 64) ────────────────────────────────────────────
+    async def _owner_key_id(self, key_id: Optional[int]) -> int:
+        """The owner key's id a stop or resume signs: the one given, or ``GET /account/keys``'s."""
+        if key_id is not None:
+            validate_positive_id(key_id, "key_id")
+            return key_id
+        return owner_key_id(await self._get_json(f"{ACCOUNT_PATH}/keys"))
+
+    async def stop_account(
+        self,
+        signoffs: str = "accept",
+        webhooks: str = "continue",
+        reason: Optional[str] = None,
+        *,
+        unsigned: bool = False,
+        key_id: Optional[int] = None,
+        account_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Async version of :meth:`VerdifaxClient.stop_account`.
+
+        Signed by the owner key's request key unless ``unsigned=True``; the
+        sealed record is checked against what was sent.
+        """
+        scope = stop_scope(signoffs, webhooks)
+        text = _reason(reason)
+        if unsigned is not True and unsigned is not False:
+            raise ValidationError("unsigned must be a bool")
+        if key_id is not None:
+            validate_positive_id(key_id, "key_id")
+        if account_id is not None:
+            check_account_label(account_id)
+        signature = None
+        key = None
+        sealed_key: Optional[int] = None
+        if not unsigned:
+            if self._signing_key is None:
+                raise ValidationError(
+                    "stop_account needs a client with a signing_key, the owner key's request "
+                    "key, to sign the stop; pass unsigned=True for an unsigned stop, which "
+                    "the record seals as the server's word"
+                )
+            key = self._signing_key
+            account = await self._owner_account(account_id)
+            sealed_key = await self._owner_key_id(key_id)
+            subject = account_stop_subject("stop", sealed_key, scope[0], scope[1], reason=text)
+            signature = owner_stop_signature(key, account, ACCOUNT_STOPPED_CHANGE, subject)
+        body = stop_body(scope[0], scope[1], text, signature)
+        answer = await self._send_json("POST", ACCOUNT_STOP_PATH, body)
+        return stop_answer(
+            answer,
+            action="stop",
+            decided_by=DECIDED_BY_OWNER,
+            reason=text,
+            scope=scope,
+            key_id=sealed_key,
+            sent_signature=signature,
+            key=key,
+            unsigned=unsigned,
+        )
+
+    async def resume_account(
+        self,
+        lifts_sequence: Optional[int] = None,
+        reason: Optional[str] = None,
+        *,
+        key_id: Optional[int] = None,
+        account_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Async version of :meth:`VerdifaxClient.resume_account`. Always signed."""
+        text = _reason(reason)
+        if lifts_sequence is not None:
+            validate_positive_id(lifts_sequence, "lifts_sequence")
+        if key_id is not None:
+            validate_positive_id(key_id, "key_id")
+        if account_id is not None:
+            check_account_label(account_id)
+        if self._signing_key is None:
+            raise ValidationError(
+                "resume_account needs a client with a signing_key: the owner key's request "
+                "key signs every resume"
+            )
+        key = self._signing_key
+        account = await self._owner_account(account_id)
+        sealed_key = await self._owner_key_id(key_id)
+        if lifts_sequence is None:
+            lifts_sequence = owner_stop_hold(await self._get_json(ACCOUNT_STOP_PATH))
+        subject = account_stop_subject(
+            "resume", sealed_key, lifts_sequence=lifts_sequence, reason=text
+        )
+        signature = owner_stop_signature(key, account, ACCOUNT_RESUMED_CHANGE, subject)
+        answer = await self._send_json(
+            "POST", ACCOUNT_RESUME_PATH, resume_body(lifts_sequence, text, signature)
+        )
+        return stop_answer(
+            answer,
+            action="resume",
+            decided_by=DECIDED_BY_OWNER,
+            reason=text,
+            key_id=sealed_key,
+            lifts_sequence=lifts_sequence,
+            sent_signature=signature,
+            key=key,
+        )
+
+    async def get_account_stop(self) -> dict[str, Any]:
+        """Async version of :meth:`VerdifaxClient.get_account_stop`."""
+        return await self._get_json(ACCOUNT_STOP_PATH)
+
+    # ── board summary and response times (round 64) ────────────────────────
+    async def create_summary(self, from_: str, to: str) -> SummaryAnswer:
+        """Async version of :meth:`VerdifaxClient.create_summary`."""
+        body = summary_body(from_, to)
+        return summary_answer(await self._send_json("POST", SUMMARIES_PATH, body))
+
+    async def list_summaries(self, limit: Optional[int] = None) -> dict[str, Any]:
+        """Async version of :meth:`VerdifaxClient.list_summaries`."""
+        return summary_list(await self._get_json(SUMMARIES_PATH, summary_limit(limit)))
+
+    async def get_summary(self, id: int) -> PeriodSummary:
+        """Async version of :meth:`VerdifaxClient.get_summary`."""
+        return summary_document(await self._get_json(summary_path(id)))
+
+    async def get_summary_head(self, id: int) -> FeedHead:
+        """Async version of :meth:`VerdifaxClient.get_summary_head`."""
+        return summary_head_document(await self._get_json(summary_path(id, "/head")))
+
+    async def download_summary_report(self, id: int) -> bytes:
+        """Async version of :meth:`VerdifaxClient.download_summary_report`."""
+        response = checked_response(await self._get(summary_path(id, "/report.pdf")))
+        return pdf_bytes(response.content, "GET /account/summaries/{id}/report.pdf")
+
+    async def get_response_times(
+        self, from_: str, to: str, target: Optional[int] = None, pack: bool = False
+    ) -> ResponseTimesReport:
+        """Async version of :meth:`VerdifaxClient.get_response_times`."""
+        query = response_times_query(from_, to, target, pack)
+        return response_times_report(await self._get_json(RESPONSE_TIMES_PATH, query))
+
     async def set_account_time_zone(self, time_zone: str) -> dict[str, Any]:
         """Async version of :meth:`VerdifaxClient.set_account_time_zone`."""
         return await self._send_json(
@@ -744,11 +929,22 @@ class AsyncVerdifaxClient:
         )
 
     async def create_account_key(
-        self, name: str, expires_at: Optional[str] = None
+        self,
+        name: str,
+        expires_at: Optional[str] = None,
+        allowed_tools: Optional[Sequence[str]] = None,
     ) -> dict[str, Any]:
-        """Async version of :meth:`VerdifaxClient.create_account_key`."""
-        body = account_key_body(name, expires_at)
-        return await self._send_json("POST", f"{ACCOUNT_PATH}/keys", body)
+        """Async version of :meth:`VerdifaxClient.create_account_key`.
+
+        ``allowed_tools`` is checked before sending, and the answer must carry
+        it sorted.
+        """
+        body: dict[str, Any] = dict(account_key_body(name, expires_at))
+        if allowed_tools is None:
+            return await self._send_json("POST", f"{ACCOUNT_PATH}/keys", body)
+        body["allowed_tools"] = allowed_tools_list(allowed_tools)
+        answer = await self._send_json("POST", f"{ACCOUNT_PATH}/keys", body)
+        return allowed_tools_answer(answer, body["allowed_tools"])
 
     async def list_account_keys(self) -> dict[str, Any]:
         """Async version of :meth:`VerdifaxClient.list_account_keys`."""
@@ -880,13 +1076,18 @@ class AsyncVerdifaxClient:
 
         Every input is checked before anything is sent. The note's text is
         never sent, only its SHA-256. A 409 raises :class:`APIError` and is
-        not retried.
+        not retried; a sign-off refused during a stop raises
+        :class:`SignOffRefusedError` with the sealed refusal.
         """
         newest_path, submit_path = newest_signoff_path(as_owner), submit_signoff_path(as_owner)
         prepared = prepare_signoff(target, decision, approver_key, note, self._signing_key)
         newest = await self._get_json(newest_path)
         body = signoff_body(prepared, newest, f"GET {newest_path}")
-        answer = await self._send_json("POST", submit_path, body)
+        try:
+            answer = await self._send_json("POST", submit_path, body)
+        except APIError as exc:
+            raise_signoff_refusal(exc, body)
+            raise
         return signoff_record(answer, body)
 
     async def publish_run(self, run_id: int) -> dict[str, Any]:
@@ -1065,6 +1266,39 @@ class AsyncVerdifaxClient:
     async def admin_replace_owner_key(self, account_id: int) -> dict[str, Any]:
         """Async version of :meth:`VerdifaxClient.admin_replace_owner_key`. It never returns a link or a key."""
         return await self._send_json("POST", admin_owner_key_replacement_path(account_id))
+
+    async def admin_stop_account(
+        self,
+        account_id: int,
+        signoffs: str = "accept",
+        webhooks: str = "continue",
+        reason: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Async version of :meth:`VerdifaxClient.admin_stop_account`."""
+        path = admin_stop_path(account_id, "stop")
+        scope = stop_scope(signoffs, webhooks)
+        text = _reason(reason)
+        answer = await self._send_json("POST", path, stop_body(scope[0], scope[1], text))
+        return stop_answer(
+            answer, action="stop", decided_by=DECIDED_BY_VERDIFAX, reason=text, scope=scope
+        )
+
+    async def admin_resume_account(
+        self, account_id: int, lifts_sequence: Optional[int] = None, reason: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Async version of :meth:`VerdifaxClient.admin_resume_account`."""
+        path = admin_stop_path(account_id, "resume")
+        if lifts_sequence is not None:
+            validate_positive_id(lifts_sequence, "lifts_sequence")
+        text = _reason(reason)
+        answer = await self._send_json("POST", path, resume_body(lifts_sequence, text))
+        return stop_answer(
+            answer,
+            action="resume",
+            decided_by=DECIDED_BY_VERDIFAX,
+            reason=text,
+            lifts_sequence=lifts_sequence,
+        )
 
     async def admin_erase(
         self,

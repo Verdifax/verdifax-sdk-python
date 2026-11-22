@@ -110,6 +110,33 @@ class WebhookVerificationError(VerdifaxError):
         self.check = check
 
 
+class SignOffRefusedError(APIError):
+    """Raised when a sign-off was refused because the account is stopped.
+
+    While a stop whose scope refuses sign-offs stands, the server refuses a
+    valid signed sign-off with HTTP 409 and ``error_code`` ``ACCOUNT_STOPPED``,
+    and seals the refusal in the account's feed as a ``signoff.refused``
+    event. The refusal is not a sign-off: it never counts as an approval.
+
+    Attributes:
+        signoff_refusal: The sealed ``verdifax.signoff-refusal.v1`` record,
+            checked to name the sign-off that was sent.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int,
+        response_body: Optional[dict[str, Any]] = None,
+        signoff_refusal: Optional[dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(message=message, status_code=status_code, response_body=response_body)
+        self.signoff_refusal: dict[str, Any] = dict(signoff_refusal or {})
+
+    def __repr__(self) -> str:  # pragma: no cover - cosmetic
+        return f"SignOffRefusedError(status_code={self.status_code!r}, message={self.message!r})"
+
+
 class StageError(APIError):
     """Raised when a specific pipeline stage rejects a run.
 
@@ -136,6 +163,7 @@ class StageError(APIError):
 __all__ = [
     "APIError",
     "ConnectionError",
+    "SignOffRefusedError",
     "StageError",
     "UnsupportedOperationError",
     "ValidationError",

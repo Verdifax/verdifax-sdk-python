@@ -34,6 +34,7 @@ from verdifax import (
     VerifyResponse,
 )
 from verdifax._requests import attested_block, batch_body, batch_row
+from verdifax._round64 import DATA_USE_FIELDS
 from verdifax._validation import ATTESTED_CONTEXT_FIELDS, EXECUTE_FIELDS
 from verdifax.research import DeterminismResult, ReproducibilityContext, determinism_body
 
@@ -54,6 +55,8 @@ SPEC_ATTESTED_FIELDS = [
     "decision_kind",
     "decision_result",
     "decision_note",
+    "client_name",
+    "client_version",
 ]
 # Sent by the client itself when it signs, so no caller argument names them.
 _SIGNED_FORM_FIELDS = {"request_signature", "signed_request"}
@@ -281,6 +284,7 @@ def server_shape() -> dict[str, set[str]]:
         "policy_context.data_quality.checks": server_fields(
             "internal/psleval/inputs.go", "DataCheck"
         ),
+        "policy_context.data_use": server_fields("internal/psleval/inputs.go", "DataUse"),
         "attested_context": server_fields("internal/artifacts/types.go", "AttestedContext"),
         "reproducibility_context": server_fields(
             "internal/artifacts/category6_reproducibility.go", "ReproducibilityContext"
@@ -348,6 +352,7 @@ def test_the_sdks_field_lists_equal_the_servers_structs():
     assert set(_POLICY_CONTEXT_FIELDS) == shape["policy_context"]
     assert set(_DATA_QUALITY_FIELDS) == shape["policy_context.data_quality"]
     assert set(_DATA_CHECK_FIELDS) == shape["policy_context.data_quality.checks"]
+    assert set(DATA_USE_FIELDS) == shape["policy_context.data_use"]
     assert set(_JOB_FIELDS) == shape["job"]
     # The server's hash is computed by the server, so the model leaves it out.
     assert set(ReproducibilityContext.model_fields) == shape["reproducibility_context"] - {"hash"}

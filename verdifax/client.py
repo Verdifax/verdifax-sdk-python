@@ -111,6 +111,47 @@ from ._signoffs import (
     submit_signoff_path,
     publication_path,
 )
+from ._summaries import (
+    RESPONSE_TIMES_PATH,
+    SUMMARIES_PATH,
+    PeriodSummary,
+    ResponseTimesReport,
+    SummaryAnswer,
+    pdf_bytes,
+    response_times_query,
+    response_times_report,
+    summary_answer,
+    summary_body,
+    summary_document,
+    summary_head_document,
+    summary_limit,
+    summary_list,
+    summary_path,
+)
+from ._round64 import (
+    check_client_fields,
+    ACCOUNT_RESUME_PATH,
+    ACCOUNT_RESUMED_CHANGE,
+    ACCOUNT_STOP_PATH,
+    ACCOUNT_STOPPED_CHANGE,
+    ALLOWED_TOOLS_HEADER,
+    DECIDED_BY_OWNER,
+    DECIDED_BY_VERDIFAX,
+    _reason,
+    account_stop_subject,
+    admin_stop_path,
+    allowed_tools_answer,
+    allowed_tools_from_header,
+    allowed_tools_list,
+    owner_key_id,
+    owner_stop_hold,
+    owner_stop_signature,
+    raise_signoff_refusal,
+    resume_body,
+    stop_answer,
+    stop_body,
+    stop_scope,
+)
 from ._signing import (
     ACCOUNT_REQUEST_KEY_PATH,
     REQUEST_KEY_PATH,
@@ -130,7 +171,7 @@ from ._validation import (
     validate_run_id,
 )
 from ._version import __version__
-from .exceptions import UnsupportedOperationError, ValidationError
+from .exceptions import APIError, UnsupportedOperationError, ValidationError
 from .jobs import Job
 from .models import (
     AccountRunsExport,
@@ -808,6 +849,26 @@ class VerdifaxClient:
         """Run counts for this API key, from ``GET /stats``."""
         return self._get_json("/stats")
 
+    def get_allowed_tools(self) -> Optional[list[str]]:
+        """The tool allowlist this key's owner granted it, read from ``GET /stats``.
+
+        The server reports it in the ``X-Verdifax-Allowed-Tools`` header,
+        comma-separated: verdifax-mcp tool names, and ``account_stop`` when the
+        key may place the owner's stop. A key with an allowlist is refused
+        (403) on every route outside the routes its tools call.
+
+        Returns:
+            The names, or ``None`` when the key has no allowlist and is
+            admitted by its scope alone.
+
+        Raises:
+            APIError: For a non-2xx response.
+            ConnectionError: If the API was unreachable.
+        """
+        response = self._get("/stats")
+        parse_response(response)
+        return allowed_tools_from_header(response.headers.get(ALLOWED_TOOLS_HEADER))
+
     def list_attestations(
         self, limit: Optional[int] = None, offset: Optional[int] = None, lenient: bool = False
     ) -> dict[str, Any]:
@@ -1109,11 +1170,14 @@ class VerdifaxClient:
         verifier v0.35.0's server release on it cannot clear the owner key's
         request key either. While
         ``verdifax-deletion`` is ``blocked``, Verdifax cannot delete one of
-        the account's records. Each change is sealed in the account's signal
+        the account's records. While ``verdifax-stop`` is ``blocked``,
+        Verdifax cannot place its own stop on the account (round 64; the
+        server accepts it once its round 64 release is on). Each change is sealed in the account's signal
         feed as an ``account.changed`` event, decided by the owner.
 
         Args:
-            setting: ``owner-replacement`` or ``verdifax-deletion``.
+            setting: ``owner-replacement``, ``verdifax-deletion`` or
+                ``verdifax-stop``.
             value: ``allowed`` or ``blocked``.
             account_id: The account's label, such as ``account-7``. Without
                 it the client reads it from ``GET /account`` first.
@@ -1143,6 +1207,299 @@ class VerdifaxClient:
         answer = self._send_json("PUT", account_setting_path(setting), body)
         return account_setting_answer(answer, body, change, key)
 
+    # ── account stop (round 64) ────────────────────────────────────────────
+    def _owner_key_id(self, key_id: Optional[int]) -> int:
+        """The owner key's id a stop or resume signs: the one given, or ``GET /account/keys``'s."""
+        if key_id is not None:
+            validate_positive_id(key_id, "key_id")
+            return key_id
+        return owner_key_id(self._get_json(f"{ACCOUNT_PATH}/keys"))
+
+    def stop_account(
+        self,
+        signoffs: str = "accept",
+        webhooks: str = "continue",
+        reason: Optional[str] = None,
+        *,
+        unsigned: bool = False,
+        key_id: Optional[int] = None,
+        account_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Place the owner's stop on the account with ``POST /account/stop``.
+
+        While any stop stands, every new run is refused with a sealed deny
+        receipt (``fired_rule_id`` ``account_stop``, code ``ACCOUNT_STOPPED``,
+        HTTP 422); runs already in progress finish and the record counts
+        them. No key is revoked or changed. The stop is sealed in the
+        account's feed as ``account.stopped``.
+
+        By default the owner key's request key (this client's
+        ``signing_key``) signs the stop on this machine. ``unsigned=True``
+        sends it without a signature, and the record then seals the fixed
+        statement that it is the server's word; a member key its owner
+        granted ``account_stop`` sends only an unsigned stop. Only the owner
+        lifts the owner's stop (:meth:`resume_account`).
+
+        Args:
+            signoffs: ``accept`` (sign-offs on results already sealed are
+                accepted) or ``refuse`` (they are refused and each refusal
+                sealed).
+            webhooks: ``continue`` or ``pause`` (deliveries wait until the stop
+                is lifted).
+            reason: Optional text of at most 1000 bytes; only its SHA-256 is
+                sent and sealed.
+            unsigned: Send the stop without the owner's signature.
+            key_id: The owner key's id, which the signature names. Without it
+                the client reads ``GET /account/keys`` and takes the account's
+                one active owner key.
+            account_id: The account's label, such as ``account-7``. Without it
+                the client reads it from ``GET /account`` first.
+
+        Returns:
+            The server's object: ``ok``, ``account_id``, ``stopped``,
+            ``holds`` and ``account_stop``, the sealed record, checked to
+            carry what was sent.
+
+        Raises:
+            ValidationError: For a bad scope, reason or id, or a signed stop
+                from a client with no ``signing_key``, before anything is sent.
+            VerdifaxError: If the owner key's id or the account label cannot
+                be read, or the sealed record does not carry what was sent.
+            APIError: For a non-2xx response, for example 409 while the
+                owner's stop already stands, 403 for a member key not granted
+                ``account_stop``. It is not retried.
+            ConnectionError: If the API was unreachable.
+        """
+        scope = stop_scope(signoffs, webhooks)
+        text = _reason(reason)
+        if unsigned is not True and unsigned is not False:
+            raise ValidationError("unsigned must be a bool")
+        if key_id is not None:
+            validate_positive_id(key_id, "key_id")
+        if account_id is not None:
+            check_account_label(account_id)
+        signature = None
+        key = None
+        sealed_key: Optional[int] = None
+        if not unsigned:
+            if self._signing_key is None:
+                raise ValidationError(
+                    "stop_account needs a client with a signing_key, the owner key's request "
+                    "key, to sign the stop; pass unsigned=True for an unsigned stop, which "
+                    "the record seals as the server's word"
+                )
+            key = self._signing_key
+            account = self._owner_account(account_id)
+            sealed_key = self._owner_key_id(key_id)
+            subject = account_stop_subject("stop", sealed_key, scope[0], scope[1], reason=text)
+            signature = owner_stop_signature(key, account, ACCOUNT_STOPPED_CHANGE, subject)
+        body = stop_body(scope[0], scope[1], text, signature)
+        answer = self._send_json("POST", ACCOUNT_STOP_PATH, body)
+        return stop_answer(
+            answer,
+            action="stop",
+            decided_by=DECIDED_BY_OWNER,
+            reason=text,
+            scope=scope,
+            key_id=sealed_key,
+            sent_signature=signature,
+            key=key,
+            unsigned=unsigned,
+        )
+
+    def resume_account(
+        self,
+        lifts_sequence: Optional[int] = None,
+        reason: Optional[str] = None,
+        *,
+        key_id: Optional[int] = None,
+        account_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Lift the owner's stop with ``POST /account/resume``, signed by the owner.
+
+        The owner key's request key (this client's ``signing_key``) always
+        signs a resume. It never lifts Verdifax's stop: the account runs
+        again only when no stop stands. Sealed as ``account.resumed``.
+
+        Args:
+            lifts_sequence: The feed place of the owner's stop. Without it the
+                client reads ``GET /account/stop`` and takes the owner's.
+            reason: Optional text of at most 1000 bytes; only its SHA-256 is
+                sent and sealed.
+            key_id: The owner key's id, as :meth:`stop_account` reads it.
+            account_id: The account's label, as :meth:`stop_account` reads it.
+
+        Returns:
+            The server's object, as :meth:`stop_account` returns it, the
+            sealed record checked to carry what was sent.
+
+        Raises:
+            ValidationError: For a bad place, reason or id, or a client with no
+                ``signing_key``, before anything is sent.
+            VerdifaxError: If no owner stop stands, the key or account cannot
+                be read, or the sealed record does not carry what was sent.
+            APIError: For a non-2xx response, for example 409 when the place
+                names another stop. It is not retried.
+            ConnectionError: If the API was unreachable.
+        """
+        text = _reason(reason)
+        if lifts_sequence is not None:
+            validate_positive_id(lifts_sequence, "lifts_sequence")
+        if key_id is not None:
+            validate_positive_id(key_id, "key_id")
+        if account_id is not None:
+            check_account_label(account_id)
+        if self._signing_key is None:
+            raise ValidationError(
+                "resume_account needs a client with a signing_key: the owner key's request "
+                "key signs every resume"
+            )
+        key = self._signing_key
+        account = self._owner_account(account_id)
+        sealed_key = self._owner_key_id(key_id)
+        if lifts_sequence is None:
+            lifts_sequence = owner_stop_hold(self._get_json(ACCOUNT_STOP_PATH))
+        subject = account_stop_subject(
+            "resume", sealed_key, lifts_sequence=lifts_sequence, reason=text
+        )
+        signature = owner_stop_signature(key, account, ACCOUNT_RESUMED_CHANGE, subject)
+        answer = self._send_json(
+            "POST", ACCOUNT_RESUME_PATH, resume_body(lifts_sequence, text, signature)
+        )
+        return stop_answer(
+            answer,
+            action="resume",
+            decided_by=DECIDED_BY_OWNER,
+            reason=text,
+            key_id=sealed_key,
+            lifts_sequence=lifts_sequence,
+            sent_signature=signature,
+            key=key,
+        )
+
+    def get_account_stop(self) -> dict[str, Any]:
+        """The account's stops, from ``GET /account/stop`` (owner key).
+
+        Returns:
+            The server's object: ``ok``, ``account_id``, ``stopped`` (true
+            while any stop stands), ``holds`` (each standing stop's
+            ``holder``, ``owner`` or ``verdifax``, ``stop_sequence``,
+            ``stopped_at`` and ``scope``), ``verdifax_stop`` (the owner's
+            setting, ``allowed`` or ``blocked``) and ``runs_in_progress``.
+        """
+        return self._get_json(ACCOUNT_STOP_PATH)
+
+    # ── board summary and response times (round 64) ────────────────────────
+    def create_summary(self, from_: str, to: str) -> SummaryAnswer:
+        """Seal a period summary of the account's feed with ``POST /account/summaries``.
+
+        Verdifax counts the account's feed for the period from ``from_`` to
+        ``to`` (RFC 3339 times; the period must have ended at least 15
+        minutes ago), up to a feed head it puts on the public log, and seals
+        the figures as ``verdifax.period-summary.v1``. Each figure names the
+        digest of the exact events it counts, so ``verdifax-verify``
+        recounts it from the feed; this client does not. A figure says what
+        the feed shows, such as how many results a registered approver key
+        signed approve on; it never says a result was right.
+
+        Returns:
+            The server's object: ``id``, ``reused`` (``True`` when a summary
+            of the same period over the same feed was already sealed, HTTP
+            200; ``False`` when sealed now, HTTP 201) and ``summary``, as
+            sealed.
+
+        Raises:
+            ValidationError: If ``from_`` or ``to`` is not a non-empty string.
+            VerdifaxError: If the answer has no id, no ``reused`` flag or no
+                period summary.
+            APIError: For a non-2xx response, for example 422 for a period
+                that ended less than 15 minutes ago, or 409 while the server
+                does not make summaries yet.
+            ConnectionError: If the API was unreachable.
+        """
+        return summary_answer(self._send_json("POST", SUMMARIES_PATH, summary_body(from_, to)))
+
+    def list_summaries(self, limit: Optional[int] = None) -> dict[str, Any]:
+        """The account's period summaries, newest first, from ``GET /account/summaries``.
+
+        Returns:
+            The server's object: ``summaries`` (each with ``id``, ``from``,
+            ``to``, ``head_sequence``, ``stated_at``, ``summary_hash``,
+            ``on_public_log`` and ``log_entry_id``) and ``limit`` (at most
+            200; 50 by default).
+
+        Raises:
+            ValidationError: If ``limit`` is not a positive int.
+        """
+        return summary_list(self._get_json(SUMMARIES_PATH, summary_limit(limit)))
+
+    def get_summary(self, id: int) -> PeriodSummary:
+        """One period summary exactly as sealed, from ``GET /account/summaries/{id}``.
+
+        Save it as returned and check it with ``verdifax-verify``, which
+        recounts its figures from the feed it names.
+
+        Raises:
+            ValidationError: If ``id`` is not a positive int.
+            VerdifaxError: If the answer is not a period summary.
+            APIError: For a non-2xx response, such as 404 for a summary of
+                another account.
+        """
+        return summary_document(self._get_json(summary_path(id)))
+
+    def get_summary_head(self, id: int) -> FeedHead:
+        """The feed-head statement a summary counted up to, from ``GET /account/summaries/{id}/head``.
+
+        It is served exactly as Verdifax put it on the public log, also after
+        later events reach the feed. Save it beside the summary and give it to
+        ``verdifax-verify --summary-head`` when the feed page you check does
+        not end with it.
+
+        Raises:
+            ValidationError: If ``id`` is not a positive int.
+            VerdifaxError: If the answer is not a feed-head statement.
+            APIError: For a non-2xx response.
+        """
+        return summary_head_document(self._get_json(summary_path(id, "/head")))
+
+    def download_summary_report(self, id: int) -> bytes:
+        """One period summary as a PDF for a board, from ``GET /account/summaries/{id}/report.pdf``.
+
+        The PDF prints the sealed figures as stated; the verifier recounts them.
+
+        Raises:
+            ValidationError: If ``id`` is not a positive int.
+            VerdifaxError: If the answer is not a PDF.
+            APIError: For a non-2xx response.
+        """
+        response = checked_response(self._get(summary_path(id, "/report.pdf")))
+        return pdf_bytes(response.content, "GET /account/summaries/{id}/report.pdf")
+
+    def get_response_times(
+        self, from_: str, to: str, target: Optional[int] = None, pack: bool = False
+    ) -> ResponseTimesReport:
+        """The response-time report, from ``GET /account/signoffs/response-times``.
+
+        For each result of the period, the wait to its first sign-off, its
+        first approval and the decision in force, on the public log first
+        with the sealed record times beside, counted from the feed up to a
+        feed head on the public log, as ``verdifax.response-times.v1``.
+        ``target`` is a target in whole seconds for each result that seals
+        none, compared with its first sign-off; a result's own sealed target
+        is used where it has one. The report states each wait as measured
+        and never calls one late. With ``pack=True`` it carries the feed it
+        was counted from, so ``verdifax-verify`` recomputes it.
+
+        Raises:
+            ValidationError: If ``from_`` or ``to`` is not a non-empty string,
+                ``target`` is not 1 to 31622400 seconds, or ``pack`` is not a
+                ``bool``.
+            VerdifaxError: If the answer is not a response-time report.
+            APIError: For a non-2xx response.
+        """
+        query = response_times_query(from_, to, target, pack)
+        return response_times_report(self._get_json(RESPONSE_TIMES_PATH, query))
+
     def set_account_time_zone(self, time_zone: str) -> dict[str, Any]:
         """Choose the second time zone the account's audit reports show beside
         UTC, with ``PUT /account/time-zone``.
@@ -1162,7 +1519,12 @@ class VerdifaxClient:
         """
         return self._send_json("PUT", ACCOUNT_TIME_ZONE_PATH, account_time_zone_body(time_zone))
 
-    def create_account_key(self, name: str, expires_at: Optional[str] = None) -> dict[str, Any]:
+    def create_account_key(
+        self,
+        name: str,
+        expires_at: Optional[str] = None,
+        allowed_tools: Optional[Sequence[str]] = None,
+    ) -> dict[str, Any]:
         """Create a member key in the account with ``POST /account/keys``.
 
         The key takes the account's tier and stays in this account for life.
@@ -1172,18 +1534,38 @@ class VerdifaxClient:
         Args:
             name: The key's name.
             expires_at: Optional cutoff, RFC 3339 or ``YYYY-MM-DD``.
+            allowed_tools: Optional tool allowlist the owner grants the key:
+                verdifax-mcp tool names (``verify_record``, ``verify_feed``,
+                ``get_record``, ``list_records``, ``read_feed``,
+                ``list_pending_signoffs``, ``get_signoffs``, ``test_policy``,
+                ``seal_decision``, ``prepare_signoff``) and ``account_stop``,
+                which lets the key place the owner's stop and never lift one.
+                Owner powers and approver keys are never granted. The server
+                seals the list, sorted, in the key's ``key.created`` record and
+                then refuses the key (403) on every route outside the routes
+                those tools call. Left out, the key is made as before.
 
         Returns:
             The key with ``secret``, which is shown this once, and
-            ``request_key_required``.
+            ``request_key_required``; with an allowlist, ``allowed_tools``,
+            checked to be the list sent, sorted.
 
         Raises:
-            ValidationError: If ``name`` is empty, or ``expires_at`` is not a
-                ``str``.
-            APIError: For a non-2xx response.
+            ValidationError: If ``name`` is empty, ``expires_at`` is not a
+                ``str``, or ``allowed_tools`` is empty, names a tool twice or
+                names anything that is not a grantable tool.
+            VerdifaxError: If the answer carries another allowlist than was
+                sent.
+            APIError: For a non-2xx response, for example 409 while the
+                server does not accept allowlists yet.
             ConnectionError: If the API was unreachable.
         """
-        return self._send_json("POST", f"{ACCOUNT_PATH}/keys", account_key_body(name, expires_at))
+        body: dict[str, Any] = dict(account_key_body(name, expires_at))
+        if allowed_tools is None:
+            return self._send_json("POST", f"{ACCOUNT_PATH}/keys", body)
+        body["allowed_tools"] = allowed_tools_list(allowed_tools)
+        answer = self._send_json("POST", f"{ACCOUNT_PATH}/keys", body)
+        return allowed_tools_answer(answer, body["allowed_tools"])
 
     def list_account_keys(self) -> dict[str, Any]:
         """The account's keys, without their secrets, from ``GET /account/keys``.
@@ -1537,6 +1919,11 @@ class VerdifaxClient:
             VerdifaxError: If the newest route gave no account chain or no
                 usable newest sign-off, or the record sent back is not the
                 sign-off sent.
+            SignOffRefusedError: A 409 while a stop whose scope refuses
+                sign-offs stands on the account: the refusal is sealed in the
+                feed as ``signoff.refused``, and the error carries the sealed
+                record in ``signoff_refusal``, checked to name this sign-off.
+                It is an :class:`APIError`, so code catching that still does.
             APIError: For a non-2xx response. A 409 means the chain moved,
                 or the target is not a result of the account or its digest
                 is not the one its public-log entry covers. It is not retried.
@@ -1546,7 +1933,12 @@ class VerdifaxClient:
         prepared = prepare_signoff(target, decision, approver_key, note, self._signing_key)
         newest = self._get_json(newest_path)
         body = signoff_body(prepared, newest, f"GET {newest_path}")
-        return signoff_record(self._send_json("POST", submit_path, body), body)
+        try:
+            answer = self._send_json("POST", submit_path, body)
+        except APIError as exc:
+            raise_signoff_refusal(exc, body)
+            raise
+        return signoff_record(answer, body)
 
     def publish_run(self, run_id: int) -> dict[str, Any]:
         """Make one of the account's records public with ``POST /account/runs/{id}/publish``.
@@ -2068,6 +2460,68 @@ class VerdifaxClient:
         """
         return self._send_json("POST", admin_owner_key_replacement_path(account_id))
 
+    def admin_stop_account(
+        self,
+        account_id: int,
+        signoffs: str = "accept",
+        webhooks: str = "continue",
+        reason: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Place Verdifax's own stop on an account with ``POST /admin/accounts/{id}/stop``.
+
+        Needs a Verdifax admin key. It is sealed in the account's feed as
+        ``account.stopped`` decided by ``verdifax_admin``, and Verdifax lifts
+        only its own stop. The server refuses it (409) while the owner blocks
+        Verdifax stops (the ``verdifax-stop`` setting).
+
+        Args:
+            account_id: The account's number, ``7`` for ``account-7``.
+            signoffs: ``accept`` or ``refuse``.
+            webhooks: ``continue`` or ``pause``.
+            reason: Optional text of at most 1000 bytes; only its SHA-256 is
+                sealed.
+
+        Raises:
+            ValidationError: For a bad id, scope or reason.
+            VerdifaxError: If the sealed record does not carry what was sent.
+            APIError: For a non-2xx response. It is not retried.
+        """
+        path = admin_stop_path(account_id, "stop")
+        scope = stop_scope(signoffs, webhooks)
+        text = _reason(reason)
+        answer = self._send_json("POST", path, stop_body(scope[0], scope[1], text))
+        return stop_answer(
+            answer, action="stop", decided_by=DECIDED_BY_VERDIFAX, reason=text, scope=scope
+        )
+
+    def admin_resume_account(
+        self, account_id: int, lifts_sequence: Optional[int] = None, reason: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Lift Verdifax's own stop with ``POST /admin/accounts/{id}/resume``.
+
+        Needs a Verdifax admin key. It never lifts the owner's stop. Without
+        ``lifts_sequence`` the server lifts Verdifax's standing stop; with it,
+        it must be that stop's feed place.
+
+        Raises:
+            ValidationError: For a bad id, place or reason.
+            VerdifaxError: If the sealed record does not carry what was sent.
+            APIError: For a non-2xx response, for example 409 when no
+                Verdifax stop stands. It is not retried.
+        """
+        path = admin_stop_path(account_id, "resume")
+        if lifts_sequence is not None:
+            validate_positive_id(lifts_sequence, "lifts_sequence")
+        text = _reason(reason)
+        answer = self._send_json("POST", path, resume_body(lifts_sequence, text))
+        return stop_answer(
+            answer,
+            action="resume",
+            decided_by=DECIDED_BY_VERDIFAX,
+            reason=text,
+            lifts_sequence=lifts_sequence,
+        )
+
     def admin_erase(
         self,
         run_id: int,
@@ -2157,6 +2611,7 @@ class VerdifaxClient:
         # convention) so callers don't have to remember to set it.
         if attested_context is not None:
             attested_context = attested_context.with_auto_attested()
+            check_client_fields(attested_context.model_dump())
         request = ExecuteRequest(
             payload_text=payload_text or None,
             payload=payload_b64 or None,

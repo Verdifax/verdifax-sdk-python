@@ -309,6 +309,7 @@ def test_the_settings_are_the_servers():
     assert ACCOUNT_SETTING_CHANGES == {
         "owner-replacement": "setting.owner_replacement",
         "verdifax-deletion": "setting.verdifax_deletion",
+        "verdifax-stop": "setting.verdifax_stop",
     }
 
 

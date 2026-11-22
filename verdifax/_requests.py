@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Mapping, NotRequired, Optional, Sequence,
 
 import httpx
 
+from ._round64 import check_client_fields
 from ._signing import attach_signature, owner_change_signature, policy_activation_signature
 from ._transport import checked_response, parse_signed_response
 from ._validation import (
@@ -56,6 +57,7 @@ def with_attested_flag(context: Mapping[str, Any]) -> dict[str, Any]:
         ValidationError: If the mapping has a key the server does not read.
     """
     refuse_unknown_keys(context, ATTESTED_CONTEXT_FIELDS, "attested_context")
+    check_client_fields(context)
     provided = any(is_provided(value) for name, value in context.items() if name != "attested")
     return {**context, "attested": provided}
 
@@ -63,7 +65,9 @@ def with_attested_flag(context: Mapping[str, Any]) -> dict[str, Any]:
 def attested_block(context: Any) -> dict[str, Any]:
     """Serialize an :class:`AttestedContext` or a mapping, with ``attested`` derived."""
     if isinstance(context, AttestedContext):
-        return context.with_auto_attested().model_dump(exclude_none=True)
+        block: dict[str, Any] = context.with_auto_attested().model_dump(exclude_none=True)
+        check_client_fields(block)
+        return block
     return with_attested_flag(context)
 
 
@@ -529,6 +533,8 @@ ACCOUNT_SETTINGS_PATH = "/account/settings"
 ACCOUNT_SETTING_CHANGES = {
     "owner-replacement": "setting.owner_replacement",
     "verdifax-deletion": "setting.verdifax_deletion",
+    # Round 64: while blocked, Verdifax cannot place its own stop on the account.
+    "verdifax-stop": "setting.verdifax_stop",
 }
 ACCOUNT_SETTING_VALUES = ("allowed", "blocked")
 # The change an owner's deletion signature names: the feed kind of its tombstone.
@@ -561,8 +567,8 @@ def account_setting_change(setting: Any, value: Any) -> str:
     """Check a setting and its value, and return the change the owner signs.
 
     Raises:
-        ValidationError: If ``setting`` is not ``owner-replacement`` or
-            ``verdifax-deletion``, or ``value`` is not ``allowed`` or
+        ValidationError: If ``setting`` is not ``owner-replacement``,
+            ``verdifax-deletion`` or ``verdifax-stop``, or ``value`` is not ``allowed`` or
             ``blocked``.
     """
     if not isinstance(setting, str) or setting not in ACCOUNT_SETTING_CHANGES:

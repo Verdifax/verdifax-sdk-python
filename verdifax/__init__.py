@@ -31,6 +31,23 @@ from typing import (
 
 from ._requests import MAX_BATCH_ROWS, DeletedJobLinks, RunDeletion, format_provider_payload
 from ._retry import DEFAULT_MAX_RETRIES
+from ._rule_in_force import RuleInForce, rule_in_force
+from ._summaries import (
+    PeriodSummary,
+    ResponseTimesReport,
+    SealedTarget,
+    SignOffTargetPassedRecord,
+    SummaryAnswer,
+)
+from ._round64 import (
+    AccountStopRecord,
+    PolicyReviewDueRecord,
+    SetupChangeRecord,
+    SignOffRefusalRecord,
+    account_stop_subject,
+    hmac_sha256_reference,
+    validate_data_use,
+)
 from ._signals import (
     FEED_HEAD_FORM,
     SIGNAL_KINDS,
@@ -69,6 +86,7 @@ from .client import (
 from .exceptions import (
     APIError,
     ConnectionError,
+    SignOffRefusedError,
     StageError,
     UnsupportedOperationError,
     ValidationError,
@@ -275,8 +293,19 @@ __all__ = [
     "RunSummary",
     "RunsExport",
     "RunsExportCSV",
+    "AccountStopRecord",
+    "PeriodSummary",
+    "PolicyReviewDueRecord",
+    "ResponseTimesReport",
+    "RuleInForce",
+    "SealedTarget",
+    "SignOffTargetPassedRecord",
+    "SummaryAnswer",
     "SIGNAL_KINDS",
     "STAGE_NAMES",
+    "SetupChangeRecord",
+    "SignOffRefusalRecord",
+    "SignOffRefusedError",
     "SignOffTarget",
     "SignalFollower",
     "StageError",
@@ -288,6 +317,7 @@ __all__ = [
     "VerifyResponse",
     "WebhookVerificationError",
     "__version__",
+    "account_stop_subject",
     "approver_key_proof",
     "attest",
     "attest_claude_response",
@@ -295,6 +325,7 @@ __all__ = [
     "format_provider_payload",
     "from_env",
     "generate_request_key",
+    "hmac_sha256_reference",
     "owner_change_preimage",
     "policy_activation_approval",
     "policy_activation_preimage",
@@ -303,12 +334,14 @@ __all__ = [
     "request_signature_preimage",
     "request_signature_preimage_v2",
     "research",
+    "rule_in_force",
     "section0",
     "sign_request",
     "sign_request_v2",
     "pending_signoffs",
     "signal_event_hash",
     "signoff_preimage",
+    "validate_data_use",
     "validate_hex64",
     "validate_route_id",
     "verify",

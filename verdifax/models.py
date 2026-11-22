@@ -458,6 +458,12 @@ class AttestedContext(_AliasedModel):
     )
     decision_note: Optional[str] = None
 
+    # Client, the AI assistant's own declared name and version, as an MCP
+    # client gives them (round 64): each at most 128 bytes of printable
+    # ASCII, sealed as declared, not verified.
+    client_name: Optional[str] = None
+    client_version: Optional[str] = None
+
     # Forbid pydantic frozen behavior here, callers will mutate fields
     # while building the block, then hand it off. We keep validation but
     # not immutability. A request model refuses an unknown field.
@@ -471,6 +477,15 @@ class AttestedContext(_AliasedModel):
     @classmethod
     def _refuse_unknown(cls, data: Any) -> Any:
         return refuse_unknown_fields(cls, data)
+
+    @model_validator(mode="after")
+    def _check_client(self) -> "AttestedContext":
+        from ._round64 import check_client_fields
+
+        check_client_fields(
+            {"client_name": self.client_name, "client_version": self.client_version}
+        )
+        return self
 
     def with_auto_attested(self) -> "AttestedContext":
         """Return a copy with ``attested = True`` if any other field is set.

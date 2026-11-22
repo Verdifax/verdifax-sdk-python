@@ -90,6 +90,7 @@ asyncio.run(main())
 | `version()` | `GET /version` | none |
 | `get_openapi()` | `GET /openapi.json` | none |
 | `get_stats()` | `GET /stats` | required |
+| `get_allowed_tools()` | `GET /stats`, the `X-Verdifax-Allowed-Tools` header: the key's tool allowlist, or `None` | required |
 | `attest(...)` | `POST /execute` | required |
 | `execute(...)` | `POST /execute` | required |
 | `attest_claude_response(...)` | `POST /execute` | required |
@@ -132,7 +133,16 @@ asyncio.run(main())
 | `activate_policy(document_hash)` | `GET /policies`, then `POST /policies/{document_hash}/activate` | required |
 | `get_account()` | `GET /account` | owner key |
 | `set_account_setting(setting, value, account_id=None)` | `GET /account` unless `account_id` is given, then `PUT /account/settings/{setting}`, signed by the owner key's request key | owner key |
-| `create_account_key(name, expires_at=None)` | `POST /account/keys` | owner key |
+| `create_account_key(name, expires_at=None, allowed_tools=None)` | `POST /account/keys` | owner key |
+| `stop_account(signoffs="accept", webhooks="continue", reason=None, *, unsigned=False, key_id=None, account_id=None)` | `POST /account/stop`, signed by the owner key's request key unless `unsigned=True` | owner key, or a member key granted `account_stop` (unsigned) |
+| `resume_account(lifts_sequence=None, reason=None, *, key_id=None, account_id=None)` | `POST /account/resume`, signed by the owner key's request key | owner key |
+| `get_account_stop()` | `GET /account/stop` | owner key |
+| `create_summary(from_, to)` | `POST /account/summaries` | owner key |
+| `list_summaries(limit=None)` | `GET /account/summaries` | owner key |
+| `get_summary(id)` | `GET /account/summaries/{id}` | owner key |
+| `get_summary_head(id)` | `GET /account/summaries/{id}/head` | owner key |
+| `download_summary_report(id)` | `GET /account/summaries/{id}/report.pdf` | owner key |
+| `get_response_times(from_, to, target=None, pack=False)` | `GET /account/signoffs/response-times` | owner key |
 | `list_account_keys()` | `GET /account/keys` | owner key |
 | `revoke_account_key(key_id)` | `DELETE /account/keys/{id}` | owner key |
 | `register_account_request_key()` | `POST /account/request-key` | owner key |
@@ -172,9 +182,11 @@ asyncio.run(main())
 | `admin_clear_request_key(key_id)` | `DELETE /admin/keys/{id}/request-key` | admin |
 | `admin_delete_run(run_id)` | `POST /admin/runs/{id}/delete` | admin |
 | `admin_replace_owner_key(account_id)` | `POST /admin/accounts/{id}/owner-key/replace` | admin |
+| `admin_stop_account(account_id, signoffs="accept", webhooks="continue", reason=None)` | `POST /admin/accounts/{id}/stop` | admin |
+| `admin_resume_account(account_id, lifts_sequence=None, reason=None)` | `POST /admin/accounts/{id}/resume` | admin |
 | `admin_erase(...)` | `POST /admin/erase` | admin |
 
-These functions make no request: `verdifax.research.capture_environment`, `format_provider_payload`, `sign_request`, `sign_request_v2`, `request_key_registration_body`, `request_signature_preimage`, `request_signature_preimage_v2`, `request_key_change_preimage`, `policy_activation_preimage`, `owner_change_preimage`, `policy_activation_approval`, `signoff_preimage`, `approver_key_proof`, `signal_event_hash`, `verify_webhook`, `webhook_value`, `generate_request_key`, `validate_hex64`, `validate_route_id`, and in `verdifax.section0`, `dse_dispatch_hash`, `dcae_closure_hash` and `cres_receipt_hash`. `RUN_STATUSES` lists every run status the server uses.
+These functions make no request: `verdifax.research.capture_environment`, `format_provider_payload`, `sign_request`, `sign_request_v2`, `request_key_registration_body`, `request_signature_preimage`, `request_signature_preimage_v2`, `request_key_change_preimage`, `policy_activation_preimage`, `owner_change_preimage`, `policy_activation_approval`, `signoff_preimage`, `approver_key_proof`, `signal_event_hash`, `verify_webhook`, `webhook_value`, `generate_request_key`, `validate_hex64`, `validate_route_id`, `validate_data_use`, `hmac_sha256_reference`, `account_stop_subject`, `rule_in_force`, and in `verdifax.section0`, `dse_dispatch_hash`, `dcae_closure_hash` and `cres_receipt_hash`. `RUN_STATUSES` lists every run status the server uses.
 
 `get_run_artifacts`, `get_public_bundle` and `get_public_bundle_by_token` return the exact JSON text the server sent, so you can save it and check it with `verdifax-verify`.
 
@@ -381,9 +393,13 @@ receipt = client.attest(
 )
 ```
 
-Every key of `policy_context` is optional. `actor_type` is `agent`, `user`, `service` or `system`; `mfa_satisfied` is a `bool`; `session_age_seconds` is a non-negative `int`; `object_type` is `text`, `transaction`, `code`, `data`, `model` or `file`; `object_id` is a string of at most 256 bytes; `classification` is `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`, `TOP_SECRET` or `TS_SCI`; and `data_quality` is described below. The client raises `ValidationError` for an unknown key or any other value before sending, because a misspelt field must never be dropped: a rule on it would read its zero value. `actor_type`, `mfa_satisfied` and `session_age_seconds` describe the attested actor, so they need an `attested_context` that names the actor, such as its `actor_id`; the client and the server refuse them without one. `object_type`, `object_id` and `classification` work without it. The provider helpers attest an AI assistant, so they can send all seven.
+Every key of `policy_context` is optional. `actor_type` is `agent`, `user`, `service` or `system`; `mfa_satisfied` is a `bool`; `session_age_seconds` is a non-negative `int`; `object_type` is `text`, `transaction`, `code`, `data`, `model` or `file`; `object_id` is a string of at most 256 bytes; `classification` is `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`, `TOP_SECRET` or `TS_SCI`; and `data_quality` and `data_use` are described below. The client raises `ValidationError` for an unknown key or any other value before sending, because a misspelt field must never be dropped: a rule on it would read its zero value. `actor_type`, `mfa_satisfied` and `session_age_seconds` describe the attested actor, so they need an `attested_context` that names the actor, such as its `actor_id`; the client and the server refuse them without one. `object_type`, `object_id` and `classification` work without it. The provider helpers attest an AI assistant, so they can send all eight.
 
 `data_quality` is your declaration about the data the decision used, a mapping of `source` (at most 200 bytes), `as_of` (a time such as `2026-11-11T09:00:00Z` or `2026-11-11T09:00:00+05:30`) and `checks`, a list of up to 50 mappings, each a distinct `name` of at most 100 bytes and a `result` of `pass`, `fail` or `warn`. It needs no attested actor. It is sealed with the other values, a policy's `data_quality` condition can require and test it, and Verdifax judges none of it. The client raises `ValidationError` for a declaration the server would refuse before sending.
+
+`data_use` (from the server's round 64 release) is your declaration of the data use the decision rests on, in your own short codes: `purpose` and `basis` (required), `categories` (a list of at most 20 distinct codes) and an optional `reference`. A code is lowercase letters, digits, dots, underscores, colons and hyphens, 1 to 64 long, so no space or `@` can be written in one. The reference is only ever `hmac-sha256:` and 64 lowercase hex digits, a keyed digest you compute on your machine with `verdifax.hmac_sha256_reference(key, id)` (a secret key of at least 32 bytes), so an identifier such as a consent or contract number is never sent. Verdifax seals the declaration as made, in the policy inputs and in the record's or receipt's own `data_use` field, and a policy's `data_use` condition can test it; Verdifax does not check it. `verdifax.validate_data_use(value)` checks a declaration as the server does, and the client calls it before sending.
+
+`attested_context` also takes `client_name` and `client_version` (from the server's round 64 release): the AI assistant's own declared name and version, such as an MCP client gives them, each at most 128 bytes of printable ASCII with no leading or trailing space. They are sealed as declared, not verified.
 
 `expected_policy_hash` is 64 lowercase hex characters. When another policy is active, the server refuses the run with 409, and the client raises `APIError`. `attest`, `execute`, each row of `execute_batch`, `verify_determinism`, the provider helpers and job steps all take both fields. They go into the request before it is signed, so a signed request covers them.
 
@@ -473,6 +489,46 @@ owner.delete_run(42, record_hash)
 Both are signed on this machine by the client's `signing_key`, the owner key's request key, so register it first with `register_account_request_key()`. The record seals the signature. Verdifax never holds the owner's request key, so it cannot make a signature with it, and `verdifax-verify --signals --owner-request-key` confirms every owner change in the feed was signed with the owner's key. A client with no `signing_key` raises `ValidationError` before anything is sent. The signature covers the account's label, which the client reads from `GET /account` unless you pass `account_id`, such as `account-7`. `verdifax.owner_change_preimage(account, change, subject, signed_at, nonce)` returns the signed bytes: `verdifax.owner-change-signature.v1`, the account, the change (`setting.owner_replacement`, `setting.verdifax_deletion` or `run.deleted`), the subject (the value, or `RUN_ID:RECORD_HASH`), the time and the nonce, joined by zero bytes. It makes no request. Each change is placed in the account's signal feed, as an `account.changed` or `run.deleted` event decided by the owner. The client checks the server's answer seals exactly what was sent: the record must carry the change and its value, or the run and its record hash, `decided_by` `owner`, and the owner's signature, time and nonce that were sent, with the public key of this client's `signing_key`. Any other record raises `VerdifaxError`, as `sign_off` does for a record that is not the sign-off sent.
 
 An administrator deletes a record with `admin_delete_run(run_id)`, and starts the replacement of a lost owner key, on the owner's written request, with `admin_replace_owner_key(account_id)`, where `account_id` is the account's number, `7` for `account-7`. The server emails a one-time link to the address of the access request that made the account; the new key is made when the link is opened, shown once to whoever opens it and stored only as a hash, and this call's answer never holds the link or a key. Each is sealed in the account's feed as decided by Verdifax, and the server refuses each (409) while the owner blocks it.
+
+
+### Stopping the account
+
+From the server's round 64 release on, the owner can stop the account in one call. While any stop stands, every new run is refused with a sealed deny receipt (code `ACCOUNT_STOPPED`, HTTP 422). Runs already in progress finish, and the stop record counts them. No key is revoked or changed. The owner and Verdifax each hold a stop of their own and lift only their own; the account runs again only when no stop stands.
+
+```python
+owner = VerdifaxClient(api_key=owner_secret, signing_key=owner_signing_key)
+owner.stop_account(signoffs="refuse", webhooks="continue", reason="incident 42")
+print(owner.get_account_stop()["holds"])
+owner.resume_account()  # reads the owner's stop from GET /account/stop and lifts it
+```
+
+`stop_account` is signed by the owner key's request key over `verdifax.account_stop_subject(...)` with the change `account.stopped`. `unsigned=True` sends a stop with no signature, which the record seals as the server's word; a member key its owner granted `account_stop` sends only that. `resume_account` is always signed, over `account.resumed`, and names the stop it lifts. The signature names the owner key's id: pass `key_id`, or the client reads `GET /account/keys` and takes the account's one active owner key. `signoffs` is `accept` (the default: sign-offs on results already sealed are accepted) or `refuse`; `webhooks` is `continue` (the default) or `pause`. A reason is at most 1000 bytes, and only its SHA-256 is sent. Each answer's `account_stop` record, `verdifax.account-stop.v1`, is checked against what was sent, or the call raises `VerdifaxError`. The owner's setting `verdifax-stop` (`set_account_setting("verdifax-stop", "blocked")`) blocks Verdifax's own stop, which an administrator places with `admin_stop_account(account_id)` and lifts with `admin_resume_account(account_id)`.
+
+While a stop whose scope refuses sign-offs stands, `sign_off` raises `verdifax.SignOffRefusedError`, an `APIError` with status 409, carrying the sealed refusal, `verdifax.signoff-refusal.v1`, in `signoff_refusal`. The refusal is sealed in the feed as `signoff.refused`; it is not a sign-off and never counts as an approval.
+
+### Board summary and response times
+
+From the server's round 64 release on, the owner can have Verdifax seal a summary of the account's feed for a period, and read how long each result waited for a sign-off. The SDK fetches both and returns them as the server sent them; it never recounts them. `verdifax-verify` recounts a summary from the feed it names, and recomputes a response-time report from the feed it was counted from.
+
+```python
+answer = owner.create_summary("2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z")
+summary = owner.get_summary(answer["id"])  # verdifax.period-summary.v1, as sealed
+head = owner.get_summary_head(answer["id"])  # verdifax.feed-head.v1 it counted up to
+pdf = owner.download_summary_report(answer["id"])
+report = owner.get_response_times("2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z", pack=True)
+```
+
+`create_summary(from_, to)` asks for a period that ended at least 15 minutes ago. Verdifax counts the feed up to a feed head it puts on the public log and seals the figures as `verdifax.period-summary.v1`; each figure names the digest of the exact events it counts. The answer's `reused` is `True` when a summary of the same period over the same feed was already sealed. The answer's `head` is the feed-head statement the summary counted up to, as put on the public log, and `get_summary_head(id)` serves it again after later events reach the feed; save it beside the summary and give it to `verdifax-verify --summary --summary-head` when the feed page you check no longer ends with it. A figure says what the feed shows, such as how many results a registered approver key signed approve on; it never says a result was right.
+
+`get_response_times(from_, to, target=None, pack=False)` returns `verdifax.response-times.v1`: for each result of the period, its wait to the first sign-off, the first approval and the decision in force, on the public log first with the sealed record times beside. `target` is a target in whole seconds (1 to 31622400) for each result that seals none, compared with its first sign-off; a result's own sealed target (`signoff_target` on its `run.sealed` entry, `response_target` in a refused run's receipt context) is used where it has one. Each wait is stated as measured. With `pack=True` the report carries the feed it was counted from. A `signoff.target_passed` event, `verdifax.signoff-target-passed.v1`, states that a target passed with no sign-off of the kind it compares on the public log; it never counts as a sign-off.
+
+### Rule in force
+
+`verdifax.rule_in_force(document, policy_history=None)` reads which policy change each decision in a record or receipt was made under. `document` is a record bundle, as `get_run_artifacts` returns it, or a receipt answer, as `get_deny_receipt` returns it. Each decision gives `policy` (`account` or `key`), `activation_hash`, `policy_hash`, `fired_rule_id`, `outcome` and `found_by`, the account's first. A refusal for missing fields sealed before round 64 may name no change; for one, pass `policy_history`, the list `get_policy_history()` or `get_account_policy_history()` returns, and the helper takes the change in force at the refusal's clock. With a history, each decision also gets the change's `sequence`, `chain_id` and `activated_at`. It makes no request, and `verdifax-verify` stays the check of the history and the records.
+
+### Tool allowlists for member keys
+
+`create_account_key(name, allowed_tools=[...])` grants a member key only the tools named: verdifax-mcp tool names (`verify_record`, `verify_feed`, `get_record`, `list_records`, `read_feed`, `list_pending_signoffs`, `get_signoffs`, `test_policy`, `seal_decision`, `prepare_signoff`) and `account_stop`, which lets the key place the owner's stop and never lift one. Owner powers and approver keys are never granted. The server seals the list, sorted, in the key's `key.created` record and refuses the key (403) on every route outside the routes those tools call, apart from the key check (`GET /stats`) and the key's own request-key registration (`POST /keys/request-key`). `get_allowed_tools()`, called with the member key, returns its allowlist, or `None` when it has none.
 
 ## Sign-off
 
