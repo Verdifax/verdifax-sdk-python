@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
 
+# The workflow token can only read the repository; a job that needs more
+# says so itself. GitHub's default would let every job write (R371).
+permissions:
+  contents: read
+
 jobs:
   # The full CI suite (ci.yml) runs on the tagged commit first; the
   # package is built and published only if it passes.

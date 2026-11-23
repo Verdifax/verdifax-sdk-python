@@ -10,6 +10,11 @@ on:
   workflow_call:
   workflow_dispatch:
 
+# The workflow token can only read the repository; a job that needs more
+# says so itself. GitHub's default would let every job write (R371).
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
