@@ -535,6 +535,8 @@ ACCOUNT_SETTING_CHANGES = {
     "verdifax-deletion": "setting.verdifax_deletion",
     # Round 64: while blocked, Verdifax cannot place its own stop on the account.
     "verdifax-stop": "setting.verdifax_stop",
+    # While allowed, the owner key reads every run of its account.
+    "owner-reads": "setting.owner_reads",
 }
 ACCOUNT_SETTING_VALUES = ("allowed", "blocked")
 # The change an owner's deletion signature names: the feed kind of its tombstone.
@@ -568,8 +570,8 @@ def account_setting_change(setting: Any, value: Any) -> str:
 
     Raises:
         ValidationError: If ``setting`` is not ``owner-replacement``,
-            ``verdifax-deletion`` or ``verdifax-stop``, or ``value`` is not ``allowed`` or
-            ``blocked``.
+            ``verdifax-deletion``, ``verdifax-stop`` or ``owner-reads``, or ``value`` is not
+            ``allowed`` or ``blocked``.
     """
     if not isinstance(setting, str) or setting not in ACCOUNT_SETTING_CHANGES:
         raise ValidationError(

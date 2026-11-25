@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.18.0
+
+The owner-reads setting.
+
+- `set_account_setting` takes `owner-reads`: while `allowed`, the owner key opens the record, receipts and reports of every run of its account; it is `blocked` until the owner allows it, so every account reads as it did. The change is signed by the owner key's request key over `setting.owner_reads` and sealed in the account's feed; `verdifax-verify` v0.40.0 reads it. `get_account` reports it as `owner_reads`. Needs the server that accepts it.
+- The user agent is `verdifax-python/1.18.0`.
+
 ## 1.17.0
 
 Account stop, declared data use, declared client, tool allowlists and the round 64 feed kinds. Each needs a server whose round 64 release is on; until then the server refuses the new fields and routes with 409, and every existing call works as before.

@@ -1979,8 +1979,13 @@ def test_the_readme_states_the_signal_feed_facts():
         assert f"`verdifax.{name}(" in section, name
 
 
-def test_the_changelog_opens_with_the_1_17_0_release_and_the_earlier_releases_follow():
+def test_the_changelog_opens_with_the_newest_release_and_the_earlier_releases_follow():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    opening = changelog.split("\n## ", 2)[1]
+    assert opening.startswith("1.18.0\n")
+    for phrase in ("owner-reads", "setting.owner_reads", "verdifax-python/1.18.0"):
+        assert phrase in opening, phrase
+    changelog = "\n## ".join([changelog.split("\n## ", 2)[0], changelog.split("\n## ", 2)[2]])
     draft = changelog.split("\n## ", 2)[1]
     assert draft.startswith("1.17.0\n")
     for phrase in (

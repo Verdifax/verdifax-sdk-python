@@ -310,6 +310,7 @@ def test_the_settings_are_the_servers():
         "owner-replacement": "setting.owner_replacement",
         "verdifax-deletion": "setting.verdifax_deletion",
         "verdifax-stop": "setting.verdifax_stop",
+        "owner-reads": "setting.owner_reads",
     }
 
 

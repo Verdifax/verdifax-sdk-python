@@ -1145,8 +1145,9 @@ class VerdifaxClient:
             ``account-7``), ``id``, ``name``, ``tier``, ``created_at``,
             ``member_keys``, ``owner_keys``, ``chain_id``, the chain of
             the account's policy changes, ``time_zone``, and the owner's two
-            settings, ``owner_replacement`` and ``verdifax_deletion``, each
-            ``allowed`` or ``blocked`` (see :meth:`set_account_setting`).
+            settings, ``owner_replacement`` and ``verdifax_deletion``, and
+            ``owner_reads``, each ``allowed`` or ``blocked`` (see
+            :meth:`set_account_setting`).
         """
         return self._get_json(ACCOUNT_PATH)
 
@@ -1159,7 +1160,7 @@ class VerdifaxClient:
     def set_account_setting(
         self, setting: str, value: str, account_id: Optional[str] = None
     ) -> dict[str, Any]:
-        """Set one of the owner's blocks on Verdifax with ``PUT /account/settings/{setting}``.
+        """Set one of the owner's settings with ``PUT /account/settings/{setting}``.
 
         Needs the account's owner key, and a client whose ``signing_key`` is
         the owner key's request key: the owner signs the change on this
@@ -1172,12 +1173,15 @@ class VerdifaxClient:
         ``verdifax-deletion`` is ``blocked``, Verdifax cannot delete one of
         the account's records. While ``verdifax-stop`` is ``blocked``,
         Verdifax cannot place its own stop on the account (round 64; the
-        server accepts it once its round 64 release is on). Each change is sealed in the account's signal
+        server accepts it once its round 64 release is on). While
+        ``owner-reads`` is ``allowed``, the owner key reads the record,
+        receipts and reports of every run of the account; it is ``blocked``
+        until the owner allows it. Each change is sealed in the account's signal
         feed as an ``account.changed`` event, decided by the owner.
 
         Args:
-            setting: ``owner-replacement``, ``verdifax-deletion`` or
-                ``verdifax-stop``.
+            setting: ``owner-replacement``, ``verdifax-deletion``,
+                ``verdifax-stop`` or ``owner-reads``.
             value: ``allowed`` or ``blocked``.
             account_id: The account's label, such as ``account-7``. Without
                 it the client reads it from ``GET /account`` first.
