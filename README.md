@@ -482,7 +482,7 @@ owner.set_account_setting("owner-replacement", "blocked")
 owner.delete_run(42, record_hash)
 ```
 
-The `owner-reads` setting decides whether the owner key reads the account's records. While it is `allowed`, the owner key opens the record, receipts and reports of every run of the account; it is `blocked` until the owner allows it, and the change is signed and sealed as the others are.
+The `owner-reads` setting decides whether the owner key reads the account's records. While it is `allowed`, the owner key opens the record, receipts and reports of every run of the account, and the attestation receipts of every key of the account; it is `blocked` until the owner allows it, and the change is signed and sealed as the others are.
 
 `set_account_setting(setting, value, account_id=None)` takes `owner-replacement`, `verdifax-deletion`, `verdifax-stop` or `owner-reads`, and `allowed` or `blocked`; anything else raises `ValidationError` before anything is sent. The answer's `account_change` is the sealed record, or `None` when the value was already set and nothing changed.
 

@@ -1175,7 +1175,8 @@ class VerdifaxClient:
         Verdifax cannot place its own stop on the account (round 64; the
         server accepts it once its round 64 release is on). While
         ``owner-reads`` is ``allowed``, the owner key reads the record,
-        receipts and reports of every run of the account; it is ``blocked``
+        receipts and reports of every run of the account, and the attestation
+        receipts of every key of the account; it is ``blocked``
         until the owner allows it. Each change is sealed in the account's signal
         feed as an ``account.changed`` event, decided by the owner.
 

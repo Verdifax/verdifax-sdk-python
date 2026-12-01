@@ -8,7 +8,7 @@
    "account": "account-7",
    "from": "2026-11-01T00:00:00Z",
    "to": "2026-11-02T00:00:00Z",
-   "counting_rules": "verdifax.period-summary-counting.v2",
+   "counting_rules": "verdifax.period-summary-counting.v3",
    "head_sequence": 30,
    "head_hash": "000000000000000000000000000000000000000000000000000000000000001e",
    "head_statement_hash": "9d1ffdf1c1331170c6222d55a62382bdd6129e92d06d37ddffe6f507890afd57",
@@ -19,7 +19,17 @@
      "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
     },
     {
+     "name": "account.changed.action:setting.owner_reads",
+     "value": 1,
+     "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
+    },
+    {
      "name": "account.changed.by:owner",
+     "value": 1,
+     "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
+    },
+    {
+     "name": "account.changed.to:setting.owner_reads:allowed",
      "value": 1,
      "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
     },
@@ -32,6 +42,11 @@
      "name": "account.resumes.by:verdifax_admin",
      "value": 1,
      "events_digest": "c7440533a29bad87565c05d9811e74a7a6123e3657c4b6f38d13429613ace34f"
+    },
+    {
+     "name": "account.setting.at_end:setting.owner_reads:allowed",
+     "value": 1,
+     "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
     },
     {
      "name": "account.stopped_seconds",
@@ -425,11 +440,11 @@
     }
    ],
    "stated_at": "2026-11-02T01:00:07.123456789Z",
-   "summary_hash": "5dce9b7d0c6966f3e9710603f0b687843f085ce6adf2a2a09e09b08c82a6a29a",
+   "summary_hash": "0bd718aa483e23f73a4e4b2bc6486b504eb7485c0d836539d5f78810fc218d3b",
    "anchor": {
     "kind": "verdifax.receipt_anchor.v3",
     "receipt_kind": "period_summary",
-    "receipt_hash": "5dce9b7d0c6966f3e9710603f0b687843f085ce6adf2a2a09e09b08c82a6a29a",
+    "receipt_hash": "0bd718aa483e23f73a4e4b2bc6486b504eb7485c0d836539d5f78810fc218d3b",
     "backend": "rekor",
     "log_entry_id": "3772058606",
     "log_id": "c0d23d6ad406973f9559f3ba2d1ca01f84147d8ffc5b8445c224f98b9591801d",
@@ -478,7 +493,7 @@
     "log_entry_id": "3772058606",
     "on_public_log": true,
     "stated_at": "2026-11-02T01:00:07.123456789Z",
-    "summary_hash": "5dce9b7d0c6966f3e9710603f0b687843f085ce6adf2a2a09e09b08c82a6a29a",
+    "summary_hash": "0bd718aa483e23f73a4e4b2bc6486b504eb7485c0d836539d5f78810fc218d3b",
     "to": "2026-11-02T00:00:00Z"
    }
   ]
@@ -501,7 +516,7 @@
   "account": "account-7",
   "from": "2026-11-01T00:00:00Z",
   "to": "2026-11-02T00:00:00Z",
-  "counting_rules": "verdifax.period-summary-counting.v2",
+  "counting_rules": "verdifax.period-summary-counting.v3",
   "request_target": 900,
   "head_sequence": 30,
   "head": {
@@ -727,7 +742,7 @@
    "account": "account-7",
    "from": "2026-11-01T00:00:00Z",
    "to": "2026-11-02T00:00:00Z",
-   "counting_rules": "verdifax.period-summary-counting.v2",
+   "counting_rules": "verdifax.period-summary-counting.v3",
    "head_sequence": 30,
    "head_hash": "000000000000000000000000000000000000000000000000000000000000001e",
    "head_statement_hash": "9d1ffdf1c1331170c6222d55a62382bdd6129e92d06d37ddffe6f507890afd57",
@@ -738,7 +753,17 @@
      "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
     },
     {
+     "name": "account.changed.action:setting.owner_reads",
+     "value": 1,
+     "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
+    },
+    {
      "name": "account.changed.by:owner",
+     "value": 1,
+     "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
+    },
+    {
+     "name": "account.changed.to:setting.owner_reads:allowed",
      "value": 1,
      "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
     },
@@ -751,6 +776,11 @@
      "name": "account.resumes.by:verdifax_admin",
      "value": 1,
      "events_digest": "c7440533a29bad87565c05d9811e74a7a6123e3657c4b6f38d13429613ace34f"
+    },
+    {
+     "name": "account.setting.at_end:setting.owner_reads:allowed",
+     "value": 1,
+     "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
     },
     {
      "name": "account.stopped_seconds",
@@ -1144,11 +1174,11 @@
     }
    ],
    "stated_at": "2026-11-02T01:00:07.123456789Z",
-   "summary_hash": "5dce9b7d0c6966f3e9710603f0b687843f085ce6adf2a2a09e09b08c82a6a29a",
+   "summary_hash": "0bd718aa483e23f73a4e4b2bc6486b504eb7485c0d836539d5f78810fc218d3b",
    "anchor": {
     "kind": "verdifax.receipt_anchor.v3",
     "receipt_kind": "period_summary",
-    "receipt_hash": "5dce9b7d0c6966f3e9710603f0b687843f085ce6adf2a2a09e09b08c82a6a29a",
+    "receipt_hash": "0bd718aa483e23f73a4e4b2bc6486b504eb7485c0d836539d5f78810fc218d3b",
     "backend": "rekor",
     "log_entry_id": "3772058606",
     "log_id": "c0d23d6ad406973f9559f3ba2d1ca01f84147d8ffc5b8445c224f98b9591801d",
@@ -1211,7 +1241,7 @@
   "account": "account-7",
   "from": "2026-11-01T00:00:00Z",
   "to": "2026-11-02T00:00:00Z",
-  "counting_rules": "verdifax.period-summary-counting.v2",
+  "counting_rules": "verdifax.period-summary-counting.v3",
   "head_sequence": 30,
   "head_hash": "000000000000000000000000000000000000000000000000000000000000001e",
   "head_statement_hash": "9d1ffdf1c1331170c6222d55a62382bdd6129e92d06d37ddffe6f507890afd57",
@@ -1222,7 +1252,17 @@
     "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
    },
    {
+    "name": "account.changed.action:setting.owner_reads",
+    "value": 1,
+    "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
+   },
+   {
     "name": "account.changed.by:owner",
+    "value": 1,
+    "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
+   },
+   {
+    "name": "account.changed.to:setting.owner_reads:allowed",
     "value": 1,
     "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
    },
@@ -1235,6 +1275,11 @@
     "name": "account.resumes.by:verdifax_admin",
     "value": 1,
     "events_digest": "c7440533a29bad87565c05d9811e74a7a6123e3657c4b6f38d13429613ace34f"
+   },
+   {
+    "name": "account.setting.at_end:setting.owner_reads:allowed",
+    "value": 1,
+    "events_digest": "8c1de6fcc5069ec25171f08d5ec35f60e7c7f8dd1020bc47869a462161910bb9"
    },
    {
     "name": "account.stopped_seconds",
@@ -1628,11 +1673,11 @@
    }
   ],
   "stated_at": "2026-11-02T01:00:07.123456789Z",
-  "summary_hash": "5dce9b7d0c6966f3e9710603f0b687843f085ce6adf2a2a09e09b08c82a6a29a",
+  "summary_hash": "0bd718aa483e23f73a4e4b2bc6486b504eb7485c0d836539d5f78810fc218d3b",
   "anchor": {
    "kind": "verdifax.receipt_anchor.v3",
    "receipt_kind": "period_summary",
-   "receipt_hash": "5dce9b7d0c6966f3e9710603f0b687843f085ce6adf2a2a09e09b08c82a6a29a",
+   "receipt_hash": "0bd718aa483e23f73a4e4b2bc6486b504eb7485c0d836539d5f78810fc218d3b",
    "backend": "rekor",
    "log_entry_id": "3772058606",
    "log_id": "c0d23d6ad406973f9559f3ba2d1ca01f84147d8ffc5b8445c224f98b9591801d",
