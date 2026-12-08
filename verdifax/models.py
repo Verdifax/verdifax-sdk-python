@@ -638,9 +638,12 @@ class RunSummary(_AliasedModel):
 
 
 class RunList(_AliasedModel):
-    """A page of runs. ``total`` counts every match, not just this page."""
+    """A page of runs. ``total`` counts every match, not just this page.
 
-    total: int = 0
+    ``total`` is None when the answer carries none. The server always sends it.
+    """
+
+    total: Optional[int] = None
     limit: int = 0
     offset: int = 0
     runs: List[RunSummary] = Field(default_factory=list)

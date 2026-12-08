@@ -85,11 +85,14 @@ from .client import (
 )
 from .exceptions import (
     APIError,
+    AuthError,
     ConnectionError,
+    NotFoundError,
     SignOffRefusedError,
     StageError,
     UnsupportedOperationError,
     ValidationError,
+    ValidationValueError,
     VerdifaxError,
     WebhookVerificationError,
 )
@@ -133,24 +136,12 @@ def _env_int(name: str) -> _Optional[int]:
         raise ValidationError(f"{name}={raw!r} is not an integer") from exc
 
 
-def from_env(
-    base_url: _Optional[str] = None,
-    api_key: _Optional[str] = None,
-    timeout: _Optional[float] = None,
-    signing_key: _Optional[bytes] = None,
-) -> VerdifaxClient:
-    """Construct a :class:`VerdifaxClient` from environment variables.
-
-    Honors ``VERDIFAX_BASE_URL``, then ``VERDIFAX_API_URL``, and
-    ``VERDIFAX_API_KEY``, ``VERDIFAX_TIMEOUT_MS``, ``VERDIFAX_USER_AGENT``
-    and ``VERDIFAX_MAX_RETRIES``. Any explicit arguments override the
-    corresponding environment variable. ``signing_key`` is never read from
-    the environment.
-
-    Raises:
-        ValidationError: If ``VERDIFAX_TIMEOUT_MS`` or
-            ``VERDIFAX_MAX_RETRIES`` is not an integer.
-    """
+def _env_client_kwargs(
+    base_url: _Optional[str],
+    api_key: _Optional[str],
+    timeout: _Optional[float],
+    signing_key: _Optional[bytes],
+) -> dict[str, object]:
     kwargs: dict[str, object] = {}
     timeout_ms = _env_int(ENV_TIMEOUT_MS)
     if timeout_ms is not None:
@@ -169,7 +160,47 @@ def from_env(
         kwargs["timeout"] = timeout
     if signing_key is not None:
         kwargs["signing_key"] = signing_key
-    return VerdifaxClient(**kwargs)  # type: ignore[arg-type]
+    return kwargs
+
+
+def from_env(
+    base_url: _Optional[str] = None,
+    api_key: _Optional[str] = None,
+    timeout: _Optional[float] = None,
+    signing_key: _Optional[bytes] = None,
+) -> VerdifaxClient:
+    """Construct a :class:`VerdifaxClient` from environment variables.
+
+    Honors ``VERDIFAX_BASE_URL``, then ``VERDIFAX_API_URL``, and
+    ``VERDIFAX_API_KEY``, ``VERDIFAX_TIMEOUT_MS``, ``VERDIFAX_USER_AGENT``
+    and ``VERDIFAX_MAX_RETRIES``. Any explicit arguments override the
+    corresponding environment variable. ``signing_key`` is never read from
+    the environment.
+
+    Raises:
+        ValidationError: If ``VERDIFAX_TIMEOUT_MS`` or
+            ``VERDIFAX_MAX_RETRIES`` is not an integer.
+    """
+    return VerdifaxClient(**_env_client_kwargs(base_url, api_key, timeout, signing_key))  # type: ignore[arg-type]
+
+
+def async_from_env(
+    base_url: _Optional[str] = None,
+    api_key: _Optional[str] = None,
+    timeout: _Optional[float] = None,
+    signing_key: _Optional[bytes] = None,
+) -> AsyncVerdifaxClient:
+    """Construct an :class:`AsyncVerdifaxClient` from environment variables.
+
+    Reads the same variables as :func:`from_env`, and explicit arguments
+    override them the same way. ``signing_key`` is never read from the
+    environment.
+
+    Raises:
+        ValidationError: If ``VERDIFAX_TIMEOUT_MS`` or
+            ``VERDIFAX_MAX_RETRIES`` is not an integer.
+    """
+    return AsyncVerdifaxClient(**_env_client_kwargs(base_url, api_key, timeout, signing_key))  # type: ignore[arg-type]
 
 
 def attest(
@@ -263,6 +294,9 @@ def verify(
 
 __all__ = [
     "APIError",
+    "AuthError",
+    "NotFoundError",
+    "async_from_env",
     "AccountRunsExport",
     "AsyncJob",
     "AsyncSignalFollower",
@@ -312,6 +346,7 @@ __all__ = [
     "StageResult",
     "UnsupportedOperationError",
     "ValidationError",
+    "ValidationValueError",
     "VerdifaxClient",
     "VerdifaxError",
     "VerifyResponse",

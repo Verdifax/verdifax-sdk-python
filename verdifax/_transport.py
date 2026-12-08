@@ -6,11 +6,18 @@ Centralizing this logic keeps :class:`VerdifaxClient` and
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, NoReturn, Optional
 
 import httpx
 
-from .exceptions import APIError, ConnectionError as VerdifaxConnectionError, StageError
+from .exceptions import (
+    APIError,
+    AuthError,
+    NotFoundError,
+    ConnectionError as VerdifaxConnectionError,
+    StageError,
+    VerdifaxError,
+)
 
 
 def parse_response(response: httpx.Response) -> dict[str, Any]:
@@ -18,16 +25,37 @@ def parse_response(response: httpx.Response) -> dict[str, Any]:
 
     Raises :class:`StageError` for orchestrator stage failures (HTTP 422
     with an ``error_stage`` in the body), :class:`APIError` for any other
-    non-2xx response, and returns the JSON body on success.
+    non-2xx response, and returns the JSON body on success. A success
+    whose body is not JSON, such as a sign-in page from a proxy, or an
+    empty success body, raises :class:`VerdifaxError` saying the answer
+    could not be read. An error whose body is not JSON carries
+    ``response_body`` ``None``.
     """
     try:
-        body: dict[str, Any] = response.json()
+        body: Any = response.json()
     except ValueError:
-        body = {}
+        if response.is_success:
+            request = response.request
+            if not response.content.strip():
+                raise VerdifaxError(
+                    f"verdifax: the answer to {request.method} {request.url.path} could not be "
+                    f"read: HTTP {response.status_code} with an empty body"
+                ) from None
+            raise VerdifaxError(
+                f"verdifax: the answer to {request.method} {request.url.path} could not be "
+                f"read: HTTP {response.status_code} with a body that is not JSON "
+                f"(Content-Type {response.headers.get('Content-Type') or 'not given'})"
+            ) from None
+        body = None
 
     if response.is_success:
-        return body
+        result: dict[str, Any] = body
+        return result
+    _raise_for_error(response, body)
 
+
+def _raise_for_error(response: httpx.Response, body: Any) -> NoReturn:
+    """Raise the typed error for a non-2xx ``response`` with decoded ``body``."""
     message = _extract_message(body) or response.reason_phrase or "request failed"
     stage = body.get("error_stage") if isinstance(body, dict) else None
     if response.status_code == 422 and stage:
@@ -37,7 +65,8 @@ def parse_response(response: httpx.Response) -> dict[str, Any]:
             stage=str(stage),
             response_body=body if isinstance(body, dict) else None,
         )
-    raise APIError(
+    error_type = {401: AuthError, 404: NotFoundError}.get(response.status_code, APIError)
+    raise error_type(
         message=message,
         status_code=response.status_code,
         response_body=body if isinstance(body, dict) else None,
@@ -62,10 +91,16 @@ def parse_signed_response(
 def checked_response(response: httpx.Response) -> httpx.Response:
     """Return ``response`` for reading a non-JSON or byte-exact body.
 
-    A non-2xx response raises the same errors as :func:`parse_response`.
+    A non-2xx response raises the same errors as :func:`parse_response`;
+    a success is returned whatever its body.
     """
-    parse_response(response)
-    return response
+    if response.is_success:
+        return response
+    try:
+        body: Any = response.json()
+    except ValueError:
+        body = None
+    _raise_for_error(response, body)
 
 
 def _extract_message(body: Any) -> Optional[str]:

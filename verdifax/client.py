@@ -18,14 +18,13 @@ from __future__ import annotations
 import os
 from types import TracebackType
 from typing import Any, Callable, Mapping, NoReturn, Optional, Sequence, Type, Union
-from urllib.parse import quote
 
 import httpx
 
 from ._requests import (
     ACCOUNT_PATH,
-    ACCOUNT_TIME_ZONE_PATH,
     ACCOUNT_POLICIES_PATH,
+    ACCOUNT_TIME_ZONE_PATH,
     POLICIES_PATH,
     BatchRow,
     account_key_body,
@@ -46,6 +45,7 @@ from ._requests import (
     admin_run_deletion_path,
     apply_policy_fields,
     attest_receipt,
+    answer_object,
     batch_body,
     batch_response,
     check_account_label,
@@ -59,17 +59,25 @@ from ._requests import (
     provider_attest_args,
     public_report_path,
     query_params,
-    report_request,
     refuse_origin_hashes,
     refuse_unsigned_account_change,
     refuse_unsigned_owner_change,
+    report_request,
     reproducibility_block,
     run_deletion_answer,
     run_deletion_body,
     run_deletion_path,
     run_path,
+    token_segment,
 )
-from ._retry import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BASE_DELAY, RetryingClient
+from ._retry import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_RETRY_BASE_DELAY,
+    RetryingClient,
+    check_client_settings,
+    check_max_retries,
+    effective_timeout,
+)
 from ._signals import (
     FEED_KEYS_PATH,
     FOLLOW_WAIT_DEFAULT,
@@ -235,8 +243,12 @@ class VerdifaxClient:
             ``$VERDIFAX_BASE_URL``, then ``$VERDIFAX_API_URL``, and finally
             to the production API at ``https://api.verdifax.com``.
         api_key: Optional API key sent as the ``X-Verdifax-Key`` header.
-            Falls back to ``$VERDIFAX_API_KEY``.
-        timeout: Request timeout in seconds. Defaults to 90.
+            Falls back to ``$VERDIFAX_API_KEY`` when None; an explicit ``""``
+            sends no key.
+        timeout: Request timeout in seconds. Defaults to 90, and 0 also means
+            90, as in the Go SDK. A negative or NaN timeout, or
+            retry_base_delay, or a max_retries that is not a whole number,
+            raises ValidationError here.
         transport: Optional custom ``httpx.BaseTransport`` (useful for
             tests, e.g. with the ``respx`` library).
         signing_key: Optional 32 raw bytes of an Ed25519 private key. When
@@ -260,9 +272,13 @@ class VerdifaxClient:
         max_retries: int = DEFAULT_MAX_RETRIES,
         retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY,
     ) -> None:
+        check_client_settings(timeout, retry_base_delay)
+        max_retries = check_max_retries(max_retries)
+        timeout = effective_timeout(timeout, DEFAULT_TIMEOUT)
         self._signing_key = None if signing_key is None else load_signing_key(signing_key)
         self.base_url = (base_url or env_base_url() or DEFAULT_BASE_URL).rstrip("/")
-        self.api_key = api_key or os.environ.get(ENV_API_KEY)
+        # An explicit key, even "", beats the environment; only None reads it.
+        self.api_key = api_key if api_key is not None else os.environ.get(ENV_API_KEY)
         self.timeout = timeout
 
         headers = {
@@ -918,8 +934,7 @@ class VerdifaxClient:
     def get_run_report(self, run_id: int) -> dict[str, Any]:
         """The audit report for a run, as JSON."""
         body = self._get_json(run_path(run_id, "/report"))
-        report: dict[str, Any] = body["report"]
-        return report
+        return answer_object(body, "report", "GET /runs/{id}/report")
 
     def download_audit_pdf(
         self,
@@ -973,7 +988,7 @@ class VerdifaxClient:
         """The public bundle a share token points to, as sent."""
         if not token:
             raise ValidationError("token is required")
-        path = f"/public/runs/{quote(token, safe='')}/bundle.json"
+        path = f"/public/runs/{token_segment(token)}/bundle.json"
         return checked_response(self._get(path)).text
 
     def get_public_receipt_by_token(self, token: str) -> str:
@@ -982,7 +997,7 @@ class VerdifaxClient:
         key holder reads from the run's receipt route. No API key needed."""
         if not token:
             raise ValidationError("token is required")
-        path = f"/public/runs/{quote(token, safe='')}/receipt.json"
+        path = f"/public/runs/{token_segment(token)}/receipt.json"
         return checked_response(self._get(path)).text
 
     def get_public_signoff_by_token(self, token: str) -> dict[str, Any]:
@@ -999,7 +1014,7 @@ class VerdifaxClient:
         --signoff`` checks them from the account's sign-off records."""
         if not token:
             raise ValidationError("token is required")
-        return self._get_json(f"/public/runs/{quote(token, safe='')}/signoff.json")
+        return self._get_json(f"/public/runs/{token_segment(token)}/signoff.json")
 
     def get_public_signoff(self, run_id: int) -> dict[str, Any]:
         """:meth:`get_public_signoff_by_token` for a run made public before
@@ -2537,8 +2552,7 @@ class VerdifaxClient:
         """Shred one field and return its sealed deletion receipt."""
         body = admin_erase_body(run_id, field_path, ciphertext_hash, dsar_reference)
         out = self._send_json("POST", "/admin/erase", body)
-        receipt: dict[str, Any] = out["deletion_receipt"]
-        return receipt
+        return answer_object(out, "deletion_receipt", "POST /admin/erase")
 
     def attest_claude_response(
         self,
@@ -2611,10 +2625,20 @@ class VerdifaxClient:
         validate_route_id(route_id)
         refuse_origin_hashes(request_substance)
         payload_text, payload_b64 = normalize_payload(payload)
+        if not payload_text and not payload_b64:
+            raise ValidationError(
+                "payload must not be empty: the server needs payload or payload_text"
+            )
         # If the caller supplied an attested_context block, auto-derive the
         # `attested` boolean from field presence (matching the orchestrator's
         # convention) so callers don't have to remember to set it.
         if attested_context is not None:
+            if not isinstance(attested_context, AttestedContext):
+                raise ValidationError(
+                    "attested_context must be an AttestedContext, got "
+                    f"{type(attested_context).__name__}; build one with "
+                    "AttestedContext(**fields)"
+                )
             attested_context = attested_context.with_auto_attested()
             check_client_fields(attested_context.model_dump())
         request = ExecuteRequest(

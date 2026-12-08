@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
+import json
+
 import httpx
 import pytest
 
@@ -339,9 +341,17 @@ def test_refuse_origin_hashes_only_refuses_a_set_value():
             refuse_origin_hashes({"origin": {name: "x"}})
 
 
+def _execute_or_batch(request: httpx.Request) -> dict:
+    """A run's answer, or for a batch one result for each row sent."""
+    if request.url.path.endswith("/execute/batch"):
+        count = len(json.loads(request.content)["runs"])
+        return {"ok": True, "results": [{"index": i, "ok": True} for i in range(count)]}
+    return make_execute_response()
+
+
 def test_the_four_blocks_reach_every_sync_path():
     seen: list[httpx.Request] = []
-    client = sync_client(responder(seen, body=make_execute_response()))
+    client = sync_client(responder(seen, body=_execute_or_batch))
     client.attest("x", **INPUTS, **BLOCKS)
     client.execute("x", **INPUTS, **BLOCKS)
     client.execute_batch([{**ROW, **BLOCKS}, ExecuteRequest(payload_text="x", **INPUTS, **BLOCKS)])
@@ -356,7 +366,7 @@ def test_the_four_blocks_reach_every_sync_path():
 
 async def test_the_four_blocks_reach_every_async_path():
     seen: list[httpx.Request] = []
-    async with async_client(responder(seen, body=make_execute_response())) as client:
+    async with async_client(responder(seen, body=_execute_or_batch)) as client:
         await client.attest("x", **INPUTS, **BLOCKS)
         await client.execute("x", **INPUTS, **BLOCKS)
         await client.execute_batch([{**ROW, **BLOCKS}])

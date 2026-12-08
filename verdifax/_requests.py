@@ -163,6 +163,10 @@ def batch_row(row: BatchRow) -> dict[str, Any]:
     """
     if isinstance(row, ExecuteRequest):
         body = row.model_dump_request()
+        if body.get("payload") and body.get("payload_text"):
+            raise ValidationError(
+                "a run carries payload or payload_text, not both: the server would use payload_text"
+            )
     elif isinstance(row, Mapping):
         refuse_unknown_keys(row, EXECUTE_FIELDS, "run")
         body = dict(row)
@@ -172,6 +176,10 @@ def batch_row(row: BatchRow) -> dict[str, Any]:
         )
     if isinstance(row, Mapping):
         payload = body.pop("payload", None)
+        if payload is not None and body.get("payload_text") is not None:
+            raise ValidationError(
+                "a run carries payload or payload_text, not both: the server would use payload_text"
+            )
         if payload is not None:
             payload_text, payload_b64 = normalize_payload(payload)
             if payload_text:
@@ -199,6 +207,8 @@ def batch_body(
             ``attested_context``, ``job`` block, ``policy_context`` or
             ``expected_policy_hash``.
     """
+    if not isinstance(runs, (list, tuple)):
+        raise ValidationError(f"execute_batch takes a list of runs, got {type(runs).__name__}")
     if len(runs) == 0:
         raise ValidationError("execute_batch needs at least one run")
     if len(runs) > MAX_BATCH_ROWS:
@@ -208,16 +218,45 @@ def batch_body(
     return {"runs": [attach_signature(key, batch_row(row)) for row in runs]}
 
 
+def answer_object(body: Mapping[str, Any], name: str, source: str) -> dict[str, Any]:
+    """The object ``name`` of an answer, or a clear error when it has none.
+
+    Raises:
+        VerdifaxError: If the answer has no ``name`` object.
+    """
+    value = body.get(name) if isinstance(body, Mapping) else None
+    if not isinstance(value, dict):
+        raise VerdifaxError(f"the answer to {source} has no {name} object")
+    return value
+
+
 def batch_response(
     parsed: Mapping[str, Any], request_body: Mapping[str, Any]
 ) -> ExecuteBatchResponse:
     """Read a batch response, giving each signed row its exact text.
 
     ``results`` holds one row for each row sent, in the same order.
+
+    Raises:
+        VerdifaxError: If the answer does not hold exactly one result for
+            each row sent, each an object whose ``index`` is its place.
     """
+    answered = parsed.get("results")
+    sent_rows = request_body["runs"]
+    if not isinstance(answered, list) or len(answered) != len(sent_rows):
+        count = len(answered) if isinstance(answered, list) else "no"
+        raise VerdifaxError(
+            f"the batch answer holds {count} results for {len(sent_rows)} runs sent"
+        )
+    for place, result in enumerate(answered):
+        index = result.get("index") if isinstance(result, Mapping) else None
+        if isinstance(index, bool) or index != place:
+            raise VerdifaxError(
+                f"batch result {place} is not the answer to run {place}: its index is {index!r}"
+            )
     results = [
         {**result, "signed_request": sent.get("signed_request")}
-        for result, sent in zip(parsed.get("results") or [], request_body["runs"])
+        for result, sent in zip(answered, sent_rows)
     ]
     return ExecuteBatchResponse.model_validate({**parsed, "results": results})
 
@@ -251,11 +290,20 @@ def report_request(
     return "POST", None, body
 
 
+def token_segment(token: str) -> str:
+    """A share token as one encoded path segment. A token of "." or ".."
+    is refused before sending: encoding leaves it unchanged, and a server
+    or proxy collapses it, so the request would leave the token route."""
+    if not isinstance(token, str) or not token:
+        raise ValidationError("token is required")
+    if token in (".", ".."):
+        raise ValidationError("token cannot be . or ..")
+    return quote(token, safe="")
+
+
 def public_report_path(token: str) -> str:
     """``/public/runs/{token}/report.pdf`` for a share token."""
-    if not token:
-        raise ValidationError("token is required")
-    return f"/public/runs/{quote(token, safe='')}/report.pdf"
+    return f"/public/runs/{token_segment(token)}/report.pdf"
 
 
 def run_path(run_id: int, suffix: str = "") -> str:
@@ -337,8 +385,14 @@ def _policy_document(document: Any) -> str:
 
 
 def policy_upload_body(document: Any) -> dict[str, str]:
-    """The body of ``POST /policies``: the document exactly as given."""
-    return {"document": _policy_document(document)}
+    """The body of ``POST /policies``: the document exactly as given.
+
+    An empty document is refused before sending, as the server refuses it.
+    """
+    text = _policy_document(document)
+    if text == "":
+        raise ValidationError("document is required")
+    return {"document": text}
 
 
 def policy_test_body(
@@ -963,7 +1017,12 @@ def governed_text(response: Union[str, bytes]) -> str:
     decode would seal a review of something other than the output.
     """
     if isinstance(response, bytes):
-        return response.decode("utf-8")
+        try:
+            return response.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValidationError(
+                f"govern needs a UTF-8 text response; byte {exc.start} is not UTF-8"
+            ) from None
     return response
 
 

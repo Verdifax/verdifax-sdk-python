@@ -41,6 +41,15 @@ class ValidationError(VerdifaxError):
     """
 
 
+class ValidationValueError(ValidationError, ValueError):
+    """A :class:`ValidationError` that is also a :class:`ValueError`.
+
+    Raised where a function documents ``ValueError`` for bad input, such as
+    the :mod:`verdifax.section0` hash helpers given a missing field, so a
+    caller can catch it as either type.
+    """
+
+
 class ConnectionError(VerdifaxError):
     """Raised when the SDK cannot reach the Verdifax API.
 
@@ -56,6 +65,17 @@ class UnsupportedOperationError(VerdifaxError):
     compared manifest hashes, a comparison that cannot succeed against
     the production orchestrator. The message names the replacement.
     """
+
+
+# The sealed receipts a refused or halted run's 422 carries, one per body.
+# A failed run's 422 carries none of them.
+_SEALED_RECEIPT_KEYS = (
+    "deny_receipt",
+    "ccv_halt_receipt",
+    "macc_halt_receipt",
+    "aivp_t4_halt_receipt",
+    "attestation_gap_receipt",
+)
 
 
 class APIError(VerdifaxError):
@@ -87,6 +107,16 @@ class APIError(VerdifaxError):
         return value if isinstance(value, str) and value else None
 
     @property
+    def sealed_receipt(self) -> Optional[str]:
+        """The name of the sealed receipt in the error body, such as
+        ``"deny_receipt"`` or ``"aivp_t4_halt_receipt"``, when it holds exactly
+        one; ``None`` for a failed run, whose answer carries no deny, halt or
+        attestation-gap receipt."""
+        body = self.response_body if isinstance(self.response_body, dict) else {}
+        found = [key for key in _SEALED_RECEIPT_KEYS if isinstance(body.get(key), dict)]
+        return found[0] if len(found) == 1 else None
+
+    @property
     def aivp_trace_text(self) -> Optional[str]:
         """The text the AI review checked, on a run its review halted: returned
         once, and the halt receipt seals its hash."""
@@ -95,6 +125,26 @@ class APIError(VerdifaxError):
 
     def __repr__(self) -> str:  # pragma: no cover - cosmetic
         return f"APIError(status_code={self.status_code!r}, message={self.message!r})"
+
+
+class AuthError(APIError):
+    """Raised on HTTP 401: the API key is missing, unknown or revoked.
+
+    A subclass of :class:`APIError`, so ``except APIError`` still catches it.
+    """
+
+    def __repr__(self) -> str:  # pragma: no cover - cosmetic
+        return f"AuthError(status_code={self.status_code!r}, message={self.message!r})"
+
+
+class NotFoundError(APIError):
+    """Raised on HTTP 404: the route or the thing it names does not exist.
+
+    A subclass of :class:`APIError`, so ``except APIError`` still catches it.
+    """
+
+    def __repr__(self) -> str:  # pragma: no cover - cosmetic
+        return f"NotFoundError(status_code={self.status_code!r}, message={self.message!r})"
 
 
 class WebhookVerificationError(VerdifaxError):
@@ -162,11 +212,14 @@ class StageError(APIError):
 
 __all__ = [
     "APIError",
+    "AuthError",
+    "NotFoundError",
     "ConnectionError",
     "SignOffRefusedError",
     "StageError",
     "UnsupportedOperationError",
     "ValidationError",
+    "ValidationValueError",
     "VerdifaxError",
     "WebhookVerificationError",
 ]

@@ -41,6 +41,18 @@ _STEP_ATTEST_OPTIONS = frozenset(
 )
 
 
+def _sealed_into_the_job(exc: APIError) -> bool:
+    """True when the error carries a stored deny, halt or attestation-gap
+    receipt, which the server puts in the job as the step: the body holds the
+    receipt and a run_id above 0. A receipt with no stored run (run_id 0 or
+    missing, when the server could not store it) and any other error, a
+    failed run at any stage included, leave the step free, and the server
+    gives it back to be sent again."""
+    run_id = (exc.response_body or {}).get("run_id")
+    stored = isinstance(run_id, (int, float)) and not isinstance(run_id, bool) and run_id > 0
+    return stored and exc.sealed_receipt is not None
+
+
 def _refuse_unknown_options(options: Mapping[str, Any]) -> None:
     """Refuse a typo here, so ``afer`` can never silently use the default link."""
     unknown = sorted(name for name in options if name not in _STEP_ATTEST_OPTIONS)
@@ -153,7 +165,10 @@ class Job(_JobMap):
                 is sent.
             StageError: As :meth:`VerdifaxClient.attest` raises it. A refused
                 or halted step is recorded first, with its signed text, so a
-                later step can name it.
+                later step can name it. A step whose run failed (a 422 that
+                carries no stored deny, halt or attestation-gap receipt,
+                whatever stage it names) is not recorded: the server gives
+                the step back, so send it again under the same step id.
             APIError: As :meth:`VerdifaxClient.attest` raises it.
             ConnectionError: If the API was unreachable. Nothing is recorded,
                 though the server may have run the step.
@@ -166,7 +181,8 @@ class Job(_JobMap):
         try:
             receipt = self._client.attest(job=job, **attest_args)
         except APIError as exc:
-            self._record(step_id, exc.record_hash, exc.signed_request)
+            if _sealed_into_the_job(exc):
+                self._record(step_id, exc.record_hash, exc.signed_request)
             raise
         self._record_sealed(step_id, receipt)
         return receipt
@@ -193,7 +209,8 @@ class AsyncJob(_JobMap):
         try:
             receipt = await self._client.attest(job=job, **attest_args)
         except APIError as exc:
-            self._record(step_id, exc.record_hash, exc.signed_request)
+            if _sealed_into_the_job(exc):
+                self._record(step_id, exc.record_hash, exc.signed_request)
             raise
         self._record_sealed(step_id, receipt)
         return receipt

@@ -76,6 +76,23 @@ BATCH = {
         },
     ],
 }
+
+
+def batch_answer(request: httpx.Request) -> dict[str, Any]:
+    """BATCH with one result for each row sent, as the server answers: index i
+    for row i. The first two rows get BATCH's two results."""
+    count = len(json.loads(request.content)["runs"])
+    results = [
+        (
+            dict(BATCH["results"][i])
+            if i < len(BATCH["results"])
+            else {"index": i, "ok": True, "run_id": i + 1, "duration_ms": 1}
+        )
+        for i in range(count)
+    ]
+    return {**BATCH, "total": count, "results": results}
+
+
 _RUN_RESULT = {
     "run_id": 1,
     "manifest_hash": "a",
@@ -109,6 +126,8 @@ def responder(
             return httpx.Response(
                 status, text=text, headers={"Content-Type": "text/csv", **(headers or {})}
             )
+        if callable(body):
+            return httpx.Response(status, json=body(request))
         return httpx.Response(status, json={"ok": True} if body is None else body)
 
     return handler
@@ -339,7 +358,7 @@ def test_export_runs_csv_raises_on_a_refused_time():
 
 def test_execute_batch_posts_runs_and_returns_failed_rows():
     seen: list[httpx.Request] = []
-    out = sync_client(responder(seen, body=BATCH)).execute_batch(
+    out = sync_client(responder(seen, body=batch_answer)).execute_batch(
         [ROW, ExecuteRequest(payload_text="other", **INPUTS)]
     )
     assert len(seen) == 1
@@ -360,7 +379,7 @@ def test_execute_batch_posts_runs_and_returns_failed_rows():
 
 def test_a_signed_batch_gives_each_row_its_own_signature_and_nonce():
     seen: list[httpx.Request] = []
-    client = sync_client(responder(seen, body=BATCH), signing_key=SEED)
+    client = sync_client(responder(seen, body=batch_answer), signing_key=SEED)
     client.execute_batch([ROW, ROW, {**ROW, "payload": "other"}])
     rows = sent(seen[0])["runs"]
     assert len(rows) == 3
@@ -372,14 +391,14 @@ def test_a_signed_batch_gives_each_row_its_own_signature_and_nonce():
 
 def test_a_signed_batch_sends_an_incomplete_row_for_the_server_to_report():
     seen: list[httpx.Request] = []
-    client = sync_client(responder(seen, body=BATCH), signing_key=SEED)
+    client = sync_client(responder(seen, body=batch_answer), signing_key=SEED)
     client.execute_batch([{"payload": "x"}])
     assert "request_signature" in sent(seen[0])["runs"][0]
 
 
 def test_execute_batch_refuses_1001_rows_without_a_request():
     seen: list[httpx.Request] = []
-    client = sync_client(responder(seen, body=BATCH))
+    client = sync_client(responder(seen, body=batch_answer))
     with pytest.raises(ValidationError, match="at most 1000 runs"):
         client.execute_batch([ROW] * 1001)
     assert seen == []
@@ -479,7 +498,7 @@ async def test_async_export_runs_csv():
 
 async def test_async_execute_batch_signs_each_row():
     seen: list[httpx.Request] = []
-    async with async_client(responder(seen, body=BATCH), signing_key=SEED) as client:
+    async with async_client(responder(seen, body=batch_answer), signing_key=SEED) as client:
         out = await client.execute_batch([ROW, ROW])
     assert out.failed == 1
     rows = sent(seen[0])["runs"]
@@ -490,7 +509,7 @@ async def test_async_execute_batch_signs_each_row():
 
 async def test_async_execute_batch_refuses_1001_rows_without_a_request():
     seen: list[httpx.Request] = []
-    async with async_client(responder(seen, body=BATCH)) as client:
+    async with async_client(responder(seen, body=batch_answer)) as client:
         with pytest.raises(ValidationError, match="at most 1000 runs"):
             await client.execute_batch([ROW] * 1001)
     assert seen == []

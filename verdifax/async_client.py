@@ -22,14 +22,13 @@ from __future__ import annotations
 import os
 from types import TracebackType
 from typing import Any, Callable, Mapping, NoReturn, Optional, Sequence, Type, Union
-from urllib.parse import quote
 
 import httpx
 
 from ._requests import (
     ACCOUNT_PATH,
-    ACCOUNT_TIME_ZONE_PATH,
     ACCOUNT_POLICIES_PATH,
+    ACCOUNT_TIME_ZONE_PATH,
     POLICIES_PATH,
     BatchRow,
     account_key_body,
@@ -49,6 +48,7 @@ from ._requests import (
     admin_run_deletion_answer,
     admin_run_deletion_path,
     attest_receipt,
+    answer_object,
     batch_body,
     batch_response,
     check_account_label,
@@ -62,15 +62,23 @@ from ._requests import (
     provider_attest_args,
     public_report_path,
     query_params,
-    report_request,
     refuse_unsigned_account_change,
     refuse_unsigned_owner_change,
+    report_request,
     run_deletion_answer,
     run_deletion_body,
     run_deletion_path,
     run_path,
+    token_segment,
 )
-from ._retry import AsyncRetryingClient, DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BASE_DELAY
+from ._retry import (
+    AsyncRetryingClient,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_RETRY_BASE_DELAY,
+    check_client_settings,
+    check_max_retries,
+    effective_timeout,
+)
 from ._signals import (
     FEED_KEYS_PATH,
     FOLLOW_WAIT_DEFAULT,
@@ -206,8 +214,12 @@ class AsyncVerdifaxClient:
             ``$VERDIFAX_BASE_URL``, then ``$VERDIFAX_API_URL``, and finally
             to the production API at ``https://api.verdifax.com``.
         api_key: Optional API key sent as the ``X-Verdifax-Key`` header.
-            Falls back to ``$VERDIFAX_API_KEY``.
-        timeout: Request timeout in seconds. Defaults to 90.
+            Falls back to ``$VERDIFAX_API_KEY`` when None; an explicit ``""``
+            sends no key.
+        timeout: Request timeout in seconds. Defaults to 90, and 0 also means
+            90, as in the Go SDK. A negative or NaN timeout, or
+            retry_base_delay, or a max_retries that is not a whole number,
+            raises ValidationError here.
         transport: Optional custom ``httpx.AsyncBaseTransport`` for tests.
         signing_key: Optional 32 raw bytes of an Ed25519 private key. When
             set, every call to ``POST /execute`` is sent as signed text with
@@ -230,9 +242,13 @@ class AsyncVerdifaxClient:
         max_retries: int = DEFAULT_MAX_RETRIES,
         retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY,
     ) -> None:
+        check_client_settings(timeout, retry_base_delay)
+        max_retries = check_max_retries(max_retries)
+        timeout = effective_timeout(timeout, DEFAULT_TIMEOUT)
         self._signing_key = None if signing_key is None else load_signing_key(signing_key)
         self.base_url = (base_url or env_base_url() or DEFAULT_BASE_URL).rstrip("/")
-        self.api_key = api_key or os.environ.get(ENV_API_KEY)
+        # An explicit key, even "", beats the environment; only None reads it.
+        self.api_key = api_key if api_key is not None else os.environ.get(ENV_API_KEY)
         self.timeout = timeout
 
         headers = {
@@ -284,8 +300,8 @@ class AsyncVerdifaxClient:
         route_id: str,
         registry_record_hash: str,
         attested_context: Optional[AttestedContext] = None,
-        ai_output_text: Optional[str] = None,
         reproducibility_context: Optional[Any] = None,
+        ai_output_text: Optional[str] = None,
         request_substance: Optional[dict[str, Any]] = None,
         authorization_chain: Optional[dict[str, Any]] = None,
         regulatory_scaffolding: Optional[dict[str, Any]] = None,
@@ -299,9 +315,9 @@ class AsyncVerdifaxClient:
         Accepts the same optional ``attested_context`` block ,
         see :class:`verdifax.models.AttestedContext`, the same
         optional ``ai_output_text`` for AIVP governance, and the same
-        optional ``reproducibility_context``. In this method
-        ``reproducibility_context`` comes last, so that existing
-        positional calls keep working.
+        optional ``reproducibility_context``, with the parameters in the
+        same order as the sync method, so a positional call sends the same
+        fields from either client.
         """
         request_body = self._build_execute_body(
             payload=payload,
@@ -638,8 +654,7 @@ class AsyncVerdifaxClient:
     async def get_run_report(self, run_id: int) -> dict[str, Any]:
         """Async version of :meth:`VerdifaxClient.get_run_report`."""
         body = await self._get_json(run_path(run_id, "/report"))
-        report: dict[str, Any] = body["report"]
-        return report
+        return answer_object(body, "report", "GET /runs/{id}/report")
 
     async def download_audit_pdf(
         self,
@@ -685,21 +700,21 @@ class AsyncVerdifaxClient:
         """Async version of :meth:`VerdifaxClient.get_public_bundle_by_token`."""
         if not token:
             raise ValidationError("token is required")
-        path = f"/public/runs/{quote(token, safe='')}/bundle.json"
+        path = f"/public/runs/{token_segment(token)}/bundle.json"
         return checked_response(await self._get(path)).text
 
     async def get_public_receipt_by_token(self, token: str) -> str:
         """Async version of :meth:`VerdifaxClient.get_public_receipt_by_token`."""
         if not token:
             raise ValidationError("token is required")
-        path = f"/public/runs/{quote(token, safe='')}/receipt.json"
+        path = f"/public/runs/{token_segment(token)}/receipt.json"
         return checked_response(await self._get(path)).text
 
     async def get_public_signoff_by_token(self, token: str) -> dict[str, Any]:
         """Async version of :meth:`VerdifaxClient.get_public_signoff_by_token`."""
         if not token:
             raise ValidationError("token is required")
-        return await self._get_json(f"/public/runs/{quote(token, safe='')}/signoff.json")
+        return await self._get_json(f"/public/runs/{token_segment(token)}/signoff.json")
 
     async def get_public_signoff(self, run_id: int) -> dict[str, Any]:
         """Async version of :meth:`VerdifaxClient.get_public_signoff`."""
@@ -1310,8 +1325,7 @@ class AsyncVerdifaxClient:
         """Async version of :meth:`VerdifaxClient.admin_erase`."""
         body = admin_erase_body(run_id, field_path, ciphertext_hash, dsar_reference)
         out = await self._send_json("POST", "/admin/erase", body)
-        receipt: dict[str, Any] = out["deletion_receipt"]
-        return receipt
+        return answer_object(out, "deletion_receipt", "POST /admin/erase")
 
     async def attest_claude_response(
         self,

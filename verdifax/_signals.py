@@ -142,6 +142,7 @@ WEBHOOK_SECRET_PREFIX = "whsec_"
 WEBHOOK_SIGNATURE_VERSION = "v1"
 DEFAULT_WEBHOOK_TOLERANCE = 300
 _WEBHOOK_HEADERS = ("webhook-id", "webhook-timestamp", "webhook-signature")
+_INT64_MAX = 2**63 - 1
 
 
 def _whole_number(value: Any, field_name: str) -> int:
@@ -655,7 +656,12 @@ def find_webhook(listing: Any, id: int) -> Mapping[str, Any]:
 def webhook_end_body(key: Any, account: str, hook: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
     """The body of ``DELETE /account/webhooks/{id}``, signed over
     ``webhook.deleted`` and the subscription's value, and that value."""
-    value = webhook_value(hook["url"], hook.get("types") or [])
+    url = hook.get("url")
+    if not isinstance(url, str) or not url:
+        raise VerdifaxError(
+            f"the listed webhook {hook.get('id')!r} has no url to sign its removal over"
+        )
+    value = webhook_value(url, hook.get("types") or [])
     return {"owner_signature": owner_change_signature(key, account, WEBHOOK_DELETED, value)}, value
 
 
@@ -721,12 +727,13 @@ def signal_event_hash(
 
     Raises:
         ValidationError: If a value is not text or holds a zero byte, which
-            would make the joined bytes ambiguous, or ``sequence`` is not a
-            whole number of 0 or more.
+            would make the joined bytes ambiguous; ``sequence`` is not a
+            whole number of 1 or more; ``entry_hash`` or
+            ``previous_signal_hash`` is not 64 lowercase hex characters; or
+            ``account`` is not an account label such as ``account-7``. These
+            are the R SDK's checks. A kind this SDK does not know passes.
     """
     number = _whole_number(sequence, "sequence")
-    if number < 0:
-        raise ValidationError(f"sequence must be 0 or more, got {number}")
     values = (
         SIGNAL_FORM,
         _text(kind, "kind"),
@@ -735,11 +742,22 @@ def signal_event_hash(
         str(number),
         _text(previous_signal_hash, "previous_signal_hash"),
     )
+    if number < 1:
+        raise ValidationError(f"sequence must be 1 or more, got {number}")
+    validate_hex64(entry_hash, "entry_hash")
+    validate_hex64(previous_signal_hash, "previous_signal_hash")
+    if not _ACCOUNT_LABEL.fullmatch(account):
+        raise ValidationError(f"account must be an account, for example account-7, got {account!r}")
     return hashlib.sha256("\x00".join(values).encode("utf-8")).hexdigest()
 
 
 def _header_map(headers: Any) -> dict[str, str]:
-    """The headers by lowercase name. A name given twice with two values is refused."""
+    """The headers by lowercase name.
+
+    A webhook header given twice with the same value is read once, and with
+    two values is refused, except ``webhook-signature``: its lines are joined
+    with a space, the HTTP way of combining repeated header lines.
+    """
     if isinstance(headers, Mapping):
         pairs: Iterable[Any] = headers.items()
     elif isinstance(headers, (list, tuple)):
@@ -760,8 +778,12 @@ def _header_map(headers: Any) -> dict[str, str]:
         if not isinstance(name, str) or not isinstance(value, str):
             raise ValidationError("headers must hold text names and values")
         lower = name.lower()
-        if lower in _WEBHOOK_HEADERS and lower in found and found[lower] != value:
-            raise WebhookVerificationError(lower, "the header appears twice with two values")
+        if lower in _WEBHOOK_HEADERS and lower in found:
+            if lower == "webhook-signature":
+                found[lower] = found[lower] + " " + value
+                continue
+            if found[lower] != value:
+                raise WebhookVerificationError(lower, "the header appears twice with two values")
         found[lower] = value
     return found
 
@@ -769,8 +791,12 @@ def _header_map(headers: Any) -> dict[str, str]:
 def _webhook_key(secret: Any) -> bytes:
     if not isinstance(secret, str) or not secret.startswith(WEBHOOK_SECRET_PREFIX):
         raise WebhookVerificationError("secret", "the secret must start with whsec_")
+    encoded = secret[len(WEBHOOK_SECRET_PREFIX) :]
+    # The base64 may omit its "=" padding: it decodes to the same bytes.
+    if "=" not in encoded and len(encoded) % 4 in (2, 3):
+        encoded += "=" * (4 - len(encoded) % 4)
     try:
-        key = base64.b64decode(secret[len(WEBHOOK_SECRET_PREFIX) :], validate=True)
+        key = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
         raise WebhookVerificationError("secret", "the text after whsec_ is not base64") from None
     if not key:
@@ -822,8 +848,12 @@ def verify_webhook(
     dot and the raw body bytes, under HMAC-SHA256 with the key the
     ``whsec_`` secret holds. ``webhook-signature`` is a space-separated list
     of ``v1,<base64>`` entries, and any one of them may match; each is
-    compared in constant time. Header names are read in any case. Makes no
-    request, and never logs or returns the secret.
+    compared in constant time. Header names are read in any case. A header
+    given twice with the same value is read once, and with two values is
+    refused, except ``webhook-signature``, whose lines are joined with a
+    space. ``webhook-timestamp`` is whole seconds in ASCII digits, leading
+    zeros allowed, and must fit a signed 64-bit integer. Makes no request,
+    and never logs or returns the secret.
 
     A delivery is a copy of one event in the account's feed. The pull feed
     and the public log are the record.
@@ -833,7 +863,8 @@ def verify_webhook(
         body: The raw body bytes received, before any JSON parsing, or
             their exact text.
         secret: The webhook's secret, ``whsec_`` and base64, as
-            ``create_webhook`` returned it once.
+            ``create_webhook`` returned it once. The base64 may omit its
+            ``=`` padding.
         tolerance_seconds: How far ``webhook-timestamp`` may be from now,
             in either direction. Defaults to 300.
         now: The time to check against, a ``datetime`` or seconds since
@@ -844,8 +875,9 @@ def verify_webhook(
 
     Raises:
         WebhookVerificationError: Naming the check that failed: the secret,
-            a missing or doubled header, a timestamp that is not a whole
-            number or is too far from now, no matching ``v1`` signature, a
+            a missing header or one given twice with two values, a
+            timestamp that is not a whole number, does not fit 64 bits or
+            is too far from now, no matching ``v1`` signature, a
             body that is not a JSON object, or a body whose top-level
             ``id`` is not a string equal to ``webhook-id``.
         ValidationError: If an argument has the wrong type.
@@ -864,7 +896,14 @@ def verify_webhook(
         raise WebhookVerificationError(
             "webhook-timestamp", "the timestamp is not a whole number of seconds"
         )
-    if abs(current - int(stamp)) > window:
+    # Leading zeros are allowed: the value is read as its number, which must
+    # fit a signed 64-bit integer, as in the other SDKs.
+    seconds = int(stamp)
+    if seconds > _INT64_MAX:
+        raise WebhookVerificationError(
+            "webhook-timestamp", "the timestamp does not fit a 64-bit integer"
+        )
+    if abs(current - seconds) > window:
         raise WebhookVerificationError(
             "webhook-timestamp",
             f"the timestamp is more than {window:g} seconds from now",

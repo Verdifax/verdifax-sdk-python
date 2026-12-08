@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 import verdifax
 from tests.conftest import make_execute_response
-from tests.test_parity import BATCH, CSV_TEXT, DETERMINISM, EXPORT, responder
+from tests.test_parity import BATCH, batch_answer, CSV_TEXT, DETERMINISM, EXPORT, responder
 from tests.test_signing import INPUTS, inner, preimage_for
 from pydantic import ValidationError as PydanticValidationError
 
@@ -100,6 +100,10 @@ def refusal(record_hash: Optional[str]) -> httpx.Response:
     body = dict(SIGNED_REFUSAL)
     if record_hash:
         body["record_hash"] = record_hash
+        # A PEPG deny carries its stored run and sealed receipt beside the
+        # hash, as the server sends it.
+        body["run_id"] = 2
+        body["deny_receipt"] = {"envelope_id": "env-1", "hash": record_hash}
     return httpx.Response(422, json=body)
 
 
@@ -471,7 +475,7 @@ def test_record_hash_on_an_error_ignores_a_body_without_a_usable_hash():
 
 def test_a_batch_signs_each_row_with_exactly_the_two_fields():
     seen: list[httpx.Request] = []
-    client = sync_client(responder(seen, body=BATCH))
+    client = sync_client(responder(seen, body=batch_answer))
     client.execute_batch([ARGS, {**ARGS, "payload": "other"}])
     first, second = sent_body(seen[0])["runs"]
     assert_verifies(first, b"hello")
@@ -492,13 +496,14 @@ def test_a_batch_result_row_keeps_its_own_text_and_hash():
     assert [row.signed_request for row in batch.results] == [r["signed_request"] for r in rows]
 
 
-def test_a_row_refused_with_index_zero_still_gets_its_own_text():
+def test_a_result_whose_index_is_not_its_place_is_reported():
+    # E-batch-11: the server answers results[i] with index i; a result whose
+    # index is not its place is never paired by position.
     seen: list[httpx.Request] = []
     results = [{"index": 0, "ok": True}, {"index": 0, "ok": False, "error": "refused"}]
     client = sync_client(responder(seen, body={**BATCH, "results": results}))
-    batch = client.execute_batch([ARGS, {**ARGS, "payload": "other"}])
-    rows = sent_body(seen[0])["runs"]
-    assert batch.results[1].signed_request == rows[1]["signed_request"]
+    with pytest.raises(VerdifaxError, match="batch result 1 is not the answer to run 1"):
+        client.execute_batch([ARGS, {**ARGS, "payload": "other"}])
 
 
 def test_a_signed_batch_row_carries_a_job():
@@ -507,7 +512,7 @@ def test_a_signed_batch_row_carries_a_job():
         **ARGS,
         "job": {"job_id": "j", "step_id": "s", "previous_record_hashes": [HASH_B, HASH_A]},
     }
-    sync_client(responder(seen, body=BATCH)).execute_batch([row])
+    sync_client(responder(seen, body=batch_answer)).execute_batch([row])
     sent = sent_body(seen[0])["runs"][0]
     assert_verifies(sent, b"hello")
     assert inner(sent)["job"]["previous_record_hashes"] == [HASH_A, HASH_B]
@@ -531,7 +536,7 @@ def test_a_batch_row_with_no_job_sends_no_job_field():
 
 def test_a_bad_job_in_a_batch_row_is_refused_before_sending():
     seen: list[httpx.Request] = []
-    client = sync_client(responder(seen, body=BATCH))
+    client = sync_client(responder(seen, body=batch_answer))
     with pytest.raises(ValidationError, match="step_id"):
         client.execute_batch([{**ARGS, "job": {"job_id": "j", "step_id": "bad step"}}])
     assert seen == []
@@ -539,7 +544,7 @@ def test_a_bad_job_in_a_batch_row_is_refused_before_sending():
 
 async def test_async_batch_keeps_each_rows_text():
     seen: list[httpx.Request] = []
-    async with async_client(responder(seen, body=BATCH)) as client:
+    async with async_client(responder(seen, body=batch_answer)) as client:
         batch = await client.execute_batch([ARGS, {**ARGS, "payload": "other"}])
     rows = sent_body(seen[0])["runs"]
     assert_verifies(rows[0], b"hello")
@@ -548,19 +553,23 @@ async def test_async_batch_keeps_each_rows_text():
 
 def test_an_unsigned_batch_has_no_text():
     seen: list[httpx.Request] = []
-    batch = sync_client(responder(seen, body=BATCH), signing_key=None).execute_batch([ARGS, ARGS])
+    batch = sync_client(responder(seen, body=batch_answer), signing_key=None).execute_batch(
+        [ARGS, ARGS]
+    )
     assert [row.signed_request for row in batch.results] == [None, None]
 
 
 def test_batch_response_matches_rows_by_position():
-    parsed = {**BATCH, "results": [{"index": 0, "ok": True}, {"index": 0, "ok": False}]}
+    parsed = {**BATCH, "results": [{"index": 0, "ok": True}, {"index": 1, "ok": False}]}
     sent = {"runs": [{"signed_request": "first"}, {"signed_request": "second"}]}
     rows = batch_response(parsed, sent).results
     assert [row.signed_request for row in rows] == ["first", "second"]
 
 
-def test_batch_response_reads_a_response_with_no_results():
-    assert batch_response({"ok": True}, {"runs": []}).results == []
+def test_batch_response_reports_a_response_with_no_results():
+    # E-batch-11: an answer with no results list is not an answer to the rows sent.
+    with pytest.raises(VerdifaxError, match="no results for 1 runs"):
+        batch_response({"ok": True}, {"runs": [{"signed_request": "first"}]})
 
 
 def test_attest_receipt_reads_the_hash_and_the_text():
@@ -1061,19 +1070,19 @@ async def test_async_exports_send_job_id():
 
 
 def test_version_is_1_17_0_in_the_package_and_the_user_agent():
-    assert __version__ == "1.18.0"
+    assert __version__ == "1.19.0"
     pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.18.0"' in pyproject
+    assert 'version = "1.19.0"' in pyproject
     seen: list[httpx.Request] = []
     sync_client(responder(seen), signing_key=None).health()
-    assert seen[0].headers["User-Agent"] == "verdifax-python/1.18.0"
+    assert seen[0].headers["User-Agent"] == "verdifax-python/1.19.0"
 
 
 async def test_async_user_agent_names_the_version():
     seen: list[httpx.Request] = []
     async with async_client(responder(seen), signing_key=None) as client:
         await client.health()
-    assert seen[0].headers["User-Agent"] == "verdifax-python/1.18.0 (async)"
+    assert seen[0].headers["User-Agent"] == "verdifax-python/1.19.0 (async)"
 
 
 def test_new_names_are_exported():
@@ -1205,7 +1214,7 @@ def test_a_clear_drops_the_key_and_later_calls_are_unsigned():
     answers = [
         httpx.Response(200, json={"ok": True}),
         success(HASH_A),
-        httpx.Response(200, json=BATCH),
+        httpx.Response(200, json={**BATCH, "results": BATCH["results"][:1]}),
         httpx.Response(200, json=DETERMINISM),
     ]
     client = sync_client(scripted(seen, answers))

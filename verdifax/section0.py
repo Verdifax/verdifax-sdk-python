@@ -55,6 +55,8 @@ from __future__ import annotations
 import hashlib
 from typing import Final
 
+from .exceptions import ValidationValueError
+
 # ── §0 invariants ───────────────────────────────────────────────────────
 #
 # Every kernel's canonical preimage is UTF-8 bytes with no BOM, no
@@ -89,6 +91,21 @@ def _validate_hex64(value: str, name: str) -> None:
     for ch in value:
         if ch not in "0123456789abcdef":
             raise ValueError(f"section0: {name} must be lowercase hex (0-9a-f); " f"found {ch!r}")
+
+
+def _validate_text(value: str, name: str) -> None:
+    """Raise ValidationValueError if ``value`` is missing or not a string.
+
+    An f-string would hash ``None`` as the text "None", a hash no other SDK
+    gives for the same input. An empty string is a field, as in the Go SDK.
+    ValidationValueError is both a ValueError, as this module documents, and
+    the SDK's ValidationError.
+    """
+    if not isinstance(value, str):
+        raise ValidationValueError(
+            f"section0: {name} must be a string; got "
+            f"{'nothing (None)' if value is None else type(value).__name__}"
+        )
 
 
 # ── DSE, Deterministic State Engine dispatch hash ──────────────────────
@@ -128,9 +145,14 @@ def dse_dispatch_hash(
         64-character lowercase hex SHA-256 of the canonical preimage.
 
     Raises:
-        ValueError: if ``program_id`` or ``registry_record_hash`` is
-            not a 64-char lowercase hex string.
+        ValueError: if ``envelope_id`` or ``sequence_id`` is missing or
+            not a string, or ``program_id`` or ``registry_record_hash`` is
+            not a 64-char lowercase hex string. A missing or non-string
+            field raises ValidationValueError, a ValueError that is also
+            :class:`verdifax.ValidationError`.
     """
+    _validate_text(envelope_id, "envelope_id")
+    _validate_text(sequence_id, "sequence_id")
     _validate_hex64(program_id, "program_id")
     _validate_hex64(registry_record_hash, "registry_record_hash")
     preimage = (
@@ -176,8 +198,12 @@ def dcae_closure_hash(
         64-character lowercase hex SHA-256 of the canonical preimage.
 
     Raises:
-        ValueError: if any required hex field isn't 64-char lowercase hex.
+        ValueError: if ``envelope_id`` is missing or not a string, or any
+            required hex field isn't 64-char lowercase hex. A missing or
+            non-string field raises ValidationValueError, a ValueError that
+            is also :class:`verdifax.ValidationError`.
     """
+    _validate_text(envelope_id, "envelope_id")
     _validate_hex64(manifest_hash, "manifest_hash")
     _validate_hex64(aer_hash, "aer_hash")
     _validate_hex64(zksp_binding_hash, "zksp_binding_hash")
@@ -245,9 +271,12 @@ def cres_receipt_hash(
         64-character lowercase hex SHA-256 of the canonical preimage.
 
     Raises:
-        ValueError: if ``ciphertext_hash_at_shred`` isn't 64-char
-            lowercase hex.
+        ValueError: if ``envelope_id`` is missing or not a string, or
+            ``ciphertext_hash_at_shred`` isn't 64-char lowercase hex. A
+            missing or non-string field raises ValidationValueError, a
+            ValueError that is also :class:`verdifax.ValidationError`.
     """
+    _validate_text(envelope_id, "envelope_id")
     _validate_hex64(ciphertext_hash_at_shred, "ciphertext_hash_at_shred")
     parts = [
         CRES_PREIMAGE_VERSION,

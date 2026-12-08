@@ -248,17 +248,18 @@ def capture_environment(
     return context.with_auto_declared()
 
 
-def _enumerate_dependencies() -> List[str]:
+def _enumerate_dependencies() -> Optional[List[str]]:
     """Best-effort list of installed packages as 'name==version' strings.
 
     Sorted by package name (lowercased) so the canonical JSON is
     deterministic across runs. Distributions without a parseable
-    version are skipped.
+    version are skipped. When the list cannot be read at all, the result
+    is None, so the field is left null rather than claiming no packages.
     """
     try:
         from importlib import metadata
     except ImportError:  # pragma: no cover, only Python 2.x and absurdly old
-        return []
+        return None
 
     pinned = []
     try:
@@ -284,7 +285,7 @@ def _enumerate_dependencies() -> List[str]:
                 continue
             pinned.append(f"{name}=={version}")
     except Exception:
-        return []
+        return None
     pinned.sort(key=str.lower)
     return pinned
 

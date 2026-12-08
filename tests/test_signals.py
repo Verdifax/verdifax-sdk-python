@@ -183,18 +183,29 @@ def test_the_event_hash_changes_with_every_field():
     assert signal_event_hash(*base) == VECTOR["signal_event_hash"]
     for index in range(5):
         changed = list(base)
-        changed[index] = changed[index] + 1 if index == 3 else flip(changed[index], 0)
+        if index == 3:
+            changed[index] = changed[index] + 1
+        elif index == 2:
+            changed[index] = changed[index] + "1"  # another valid account label
+        elif index in (1, 4):
+            first = "1" if changed[index][0] == "0" else "0"
+            changed[index] = first + changed[index][1:]  # stays 64 lowercase hex
+        else:
+            changed[index] = flip(changed[index], 0)
         assert signal_event_hash(*changed) != VECTOR["signal_event_hash"]
 
 
 @pytest.mark.parametrize(
     "args, message",
     [
-        (("run.refused", "d" * 64, "account-7", 12, "e\x00e"), "zero byte"),
+        (("run.refused\x00", "d" * 64, "account-7", 12, "e" * 64), "zero byte"),
         (("run.refused", None, "account-7", 12, "e" * 64), "not text"),
         (("run.refused", "d" * 64, "account-7", True, "e" * 64), "sequence must be an int"),
         (("run.refused", "d" * 64, "account-7", "12", "e" * 64), "sequence must be an int"),
-        (("run.refused", "d" * 64, "account-7", -1, "e" * 64), "sequence must be 0 or more"),
+        (("run.refused", "d" * 64, "account-7", -1, "e" * 64), "sequence must be 1 or more"),
+        (("run.refused", "d" * 64, "account-7", 0, "e" * 64), "sequence must be 1 or more"),
+        (("run.refused", "zz", "account-7", 12, "e" * 64), "entry_hash"),
+        (("run.refused", "d" * 64, "account-0", 12, "e" * 64), "account"),
     ],
 )
 def test_the_event_hash_refuses_ambiguous_values(args, message):
@@ -1981,6 +1992,11 @@ def test_the_readme_states_the_signal_feed_facts():
 
 def test_the_changelog_opens_with_the_newest_release_and_the_earlier_releases_follow():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    opening = changelog.split("\n## ", 2)[1]
+    assert opening.startswith("1.19.0\n")
+    for phrase in ("Retry-After", "async_from_env", "AuthError", "verdifax-python/1.19.0"):
+        assert phrase in opening, phrase
+    changelog = "\n## ".join([changelog.split("\n## ", 2)[0], changelog.split("\n## ", 2)[2]])
     opening = changelog.split("\n## ", 2)[1]
     assert opening.startswith("1.18.0\n")
     for phrase in ("owner-reads", "setting.owner_reads", "verdifax-python/1.18.0"):

@@ -99,7 +99,10 @@ def _changes(policy_history: Any) -> list[Mapping[str, Any]]:
     if policy_history is None:
         return []
     if isinstance(policy_history, (str, bytes)):
-        policy_history = json.loads(policy_history)
+        try:
+            policy_history = json.loads(policy_history)
+        except ValueError as exc:
+            raise ValidationError(f"policy_history is text that is not JSON: {exc}") from None
     if not isinstance(policy_history, Sequence):
         raise ValidationError("policy_history must be a list, as get_policy_history returns it")
     return [

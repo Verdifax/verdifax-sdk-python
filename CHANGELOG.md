@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.19.0
+
+Retry-After is honored, inputs the SDK refuses before sending are checked by one rule in all four SDKs, a failed job step is given back, and webhook headers are read the same way everywhere. Answers that are not what the server sends raise the SDK's own error.
+
+- **Jobs.** `Job.step` and `AsyncJob.step` record a step only when its run sealed a record, or its 422 carries a stored deny, halt or attestation-gap receipt (a receipt with a `run_id` above 0). A run that failed is not recorded: the server gives its job step back, so the next step follows the step before, and the failed step can be sent again under the same step id.
+- **Jobs.** A failed run at a decision stage (PEPG, CCV, MACC, AIVP_T4 or PEPG_ADMISSION) is no longer recorded as a job step, nor is a receipt the server could not store (`run_id` 0 or missing); `APIError.sealed_receipt` names the sealed receipt an error carries.
+- **Retries.** A retryable answer (429, 502, 503 or 504 to GET, HEAD or OPTIONS) with a `Retry-After` of whole seconds is tried again no sooner than it says. Over 60 seconds, the answer is raised at once as the usual `APIError`. Any other `Retry-After` form keeps the backoff.
+- **Client settings.** A negative or NaN `timeout` or `retry_base_delay`, and a `max_retries` that is not a whole number, raise `ValidationError` when the client is built, `VERDIFAX_TIMEOUT_MS` included. A timeout of 0 means the 90 second default, as in Go. `api_key=""` sends no key; only `None` reads `VERDIFAX_API_KEY`.
+- **New: `verdifax.async_from_env(...)`** builds an `AsyncVerdifaxClient` from the environment, with the same arguments as `from_env`.
+- **New error types.** `AuthError` (401) and `NotFoundError` (404) are exported; both are `APIError`. The section 0 hash helpers raise `ValidationValueError`, a `ValidationError` that is also a `ValueError`, for a missing or non-text `envelope_id` or `sequence_id`, so code that catches either type keeps working.
+- **Answers.** A 2xx answer whose body is not JSON, or an empty 2xx answer on a route that answers JSON, raises `VerdifaxError` naming the route; PDF and CSV downloads are unchanged. An error answer whose body is not JSON has `response_body` set to None. `execute_batch` raises `VerdifaxError` unless the answer holds one result object per run, each at its own index. `get_run_report` and `admin_erase` raise `VerdifaxError` when the answer has no `report` or `deletion_receipt`, where they raised `KeyError`.
+- **Runs pages.** `RunList.total` is None when a page carries no total (`list_runs`, `search_runs` and `list_account_runs`, both clients). The server always sends it, so real answers read as before.
+- **Inputs refused before sending,** with `ValidationError`: an empty payload with no `payload_text`; a batch run that carries both `payload` and `payload_text`; batch runs that are not a list or tuple; an `attested_context` that is not an `AttestedContext` in `attest` and `execute` (a batch run still takes a mapping); an empty policy document; a share token that is empty, `.` or `..`; and a `govern` answer that is not UTF-8 text.
+- **Async `attest`** takes `reproducibility_context` before `ai_output_text`, the order of sync `attest` and async `execute`. A caller who passed `ai_output_text` as the sixth positional argument passes it by name now; the type check refuses the old call instead of sealing the wrong field.
+- **Signing.** A request with no `program_id` is refused with `ValidationError` (`sign_body` also needs `route_id` and `registry_record_hash`), where it raised `KeyError`. A request preimage field holding a zero byte is refused. `policy_activation_signature` needs a `chain_id`. `signoff_preimage` and `signal_event_hash` make the R SDK's checks: 64 lowercase hex hashes, a run id and a sequence of 1 or more, a target kind of record, receipt or job with a `job_id` only on a job, a decision of approve or reject, and an account such as `account-7`.
+- **Webhooks.** `verify_webhook` reads a header given twice with the same value once, and refuses two different values. `webhook-signature` lines are joined with a space, so any `v1` entry may match. `webhook-timestamp` is ASCII digits, leading zeros allowed, up to 9223372036854775807, and is still checked against the tolerance. A `whsec_` secret is accepted with or without its base64 `=` padding. The four SDKs read webhooks by these rules.
+- **Other fixes.** `rule_in_force` raises `ValidationError` for a policy history given as text that is not JSON. `delete_webhook` raises `VerdifaxError` when the listed webhook has no url. `capture_environment` leaves the dependency list null when it cannot be read, as the docs say, instead of an empty list.
+- **`verdifax shadow`.** A CSV that is not UTF-8 prints an error naming the byte and exits 2. A row with more cells than the header is a failed row, and the run goes on. Progress reads `N/total rows processed (S sealed, F failed)`.
+- `tests/sdk-parity.json` notes where the four SDKs differ on purpose: the constructor's key from the environment, a call with no key, and how the timeout counts retries.
+- The README says the owner-reads setting also opens attestation receipts, and the shared board summary vector is counted under counting rules v3.
+- The user agent is `verdifax-python/1.19.0`.
+
 ## 1.18.0
 
 The owner-reads setting.

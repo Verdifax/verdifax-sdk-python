@@ -48,7 +48,9 @@ export VERDIFAX_API_KEY=your-api-key
 | Retries | `max_retries` | `VERDIFAX_MAX_RETRIES` | 3 |
 | First retry delay | `retry_base_delay`, in seconds | none | 0.2 seconds |
 
-Both clients read the base URL and API key from the environment. `verdifax.from_env()` also reads the timeout, user agent and retry variables.
+Both clients read the base URL and API key from the environment. `verdifax.from_env()` also reads the timeout, user agent and retry variables, and `verdifax.async_from_env()` does the same for the async client. An explicit `api_key=""` sends no key. A timeout of 0 means the default 90 seconds, as in the Go SDK, and `max_retries` must be a whole number.
+
+An HTTP 401 raises `AuthError` and a 404 `NotFoundError`, both subclasses of `APIError`. A successful answer whose body is empty or not JSON raises `VerdifaxError`.
 
 GET, HEAD and OPTIONS requests are retried after a transport failure or an HTTP 429, 502, 503 or 504, with exponential backoff and full jitter. POST is never retried.
 
@@ -250,7 +252,7 @@ print(job.record_hashes)  # step id to record hash
 
 Without `after`, a step follows the step run just before it through this helper, or nothing if it is the first. `after=[]` starts another root step. An `after` naming a step the helper has not recorded raises `ValidationError` before anything is sent. `external_previous` takes record hashes from another account. `AsyncVerdifaxClient.job` returns the same helper with `step` as a coroutine.
 
-A refused or halted step still seals a record. The helper records its hash, then raises the same error `attest` raises, so a later step can name the refused step in `after`. A call that sealed nothing, such as a step id already taken, a timeout or a connection failure, is not recorded and does not change which step comes next by default. After a timeout or a connection failure the server may have run the step. A successful step with no `record_hash` uses a top-level `manifest_hash`, then the manifest's own hash, and with none of them the helper raises `VerdifaxError`, so the map never silently gets a gap.
+A refused or halted step still seals a record. The helper records its hash, then raises the same error `attest` raises, so a later step can name the refused step in `after`. A call that sealed nothing, such as a step id already taken, a timeout or a connection failure, is not recorded and does not change which step comes next by default. After a timeout or a connection failure the server may have run the step. A step whose run failed (a 422 that carries no stored deny, halt or attestation-gap receipt, whatever stage it names) is not recorded: the server gives the step back, so send it again under the same step id. A successful step with no `record_hash` uses a top-level `manifest_hash`, then the manifest's own hash, and with none of them the helper raises `VerdifaxError`, so the map never silently gets a gap.
 
 Without the helper, pass `job={"job_id": ..., "step_id": ..., "previous_record_hashes": [...], "external_previous": [...], "final": True}` to `attest`, `execute` or a provider helper, or put it in a batch row. A determinism check runs twice, so it cannot be a job step. `job_id` and `step_id` are 1 to 128 letters, digits, `.`, `_`, `:` or `-`, and the client raises `ValidationError` for any other name. It also refuses an unknown field, a `final` that is not a `bool` and a hash list that is not a `list`, because a typo must never silently drop a link. It sorts both lists and removes repeats for you.
 
@@ -638,7 +640,7 @@ def receive(headers, raw_body):
     return 204
 ```
 
-`verdifax.verify_webhook(headers, body, secret, tolerance_seconds=300, now=None)` follows the Standard Webhooks scheme. The secret is `whsec_` and base64. The signed content is `webhook-id`, a dot, `webhook-timestamp`, a dot and the raw body bytes, and `webhook-signature` lists `v1,<base64>` entries, any one of which may match; each is compared in constant time. A timestamp more than `tolerance_seconds` from now, in either direction, is refused. Header names are read in any case. Pass the body exactly as received, bytes or text, before any JSON parsing. It returns the CloudEvent, or raises `WebhookVerificationError` naming the check that failed. It makes no request and never logs the secret.
+`verdifax.verify_webhook(headers, body, secret, tolerance_seconds=300, now=None)` follows the Standard Webhooks scheme. The secret is `whsec_` and base64, with or without its `=` padding. The signed content is `webhook-id`, a dot, `webhook-timestamp`, a dot and the raw body bytes, and `webhook-signature` lists `v1,<base64>` entries, any one of which may match; each is compared in constant time. A timestamp more than `tolerance_seconds` from now, in either direction, is refused. Header names are read in any case. A header given twice with the same value is read once, and with two values is refused, except `webhook-signature`, whose lines are joined with a space. `webhook-timestamp` is whole seconds, leading zeros allowed, and must fit a signed 64-bit integer. Pass the body exactly as received, bytes or text, before any JSON parsing. It returns the CloudEvent, or raises `WebhookVerificationError` naming the check that failed. It makes no request and never logs the secret.
 
 ### Failure receipts
 

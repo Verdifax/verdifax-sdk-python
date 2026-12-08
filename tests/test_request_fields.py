@@ -19,7 +19,7 @@ import pytest
 import verdifax
 from tests.conftest import make_execute_response, make_manifest_dict
 from tests.test_jobs import ARGS, SEED, async_client, sync_client
-from tests.test_parity import BATCH, DETERMINISM, responder
+from tests.test_parity import BATCH, batch_answer, DETERMINISM, responder
 from tests.test_signing import INPUTS
 from verdifax import (
     AsyncVerdifaxClient,
@@ -164,7 +164,7 @@ def test_response_models_ignore_a_field_a_newer_server_adds():
 @pytest.mark.parametrize("signing_key", [SEED, None], ids=["signed", "unsigned"])
 def test_a_batch_row_with_an_unknown_key_is_refused_before_sending(typo, signing_key):
     seen: list[httpx.Request] = []
-    client = sync_client(responder(seen, body=BATCH), signing_key=signing_key)
+    client = sync_client(responder(seen, body=batch_answer), signing_key=signing_key)
     with pytest.raises(ValidationError, match=f"run has unknown fields: {typo}"):
         client.execute_batch([ARGS, {**ARGS, typo: {}}])
     assert seen == []
@@ -172,7 +172,7 @@ def test_a_batch_row_with_an_unknown_key_is_refused_before_sending(typo, signing
 
 async def test_async_batch_row_with_an_unknown_key_is_refused_before_sending():
     seen: list[httpx.Request] = []
-    async with async_client(responder(seen, body=BATCH)) as client:
+    async with async_client(responder(seen, body=batch_answer)) as client:
         with pytest.raises(ValidationError, match="expected_policy_hsh"):
             await client.execute_batch([{**ARGS, "expected_policy_hsh": "f" * 64}])
     assert seen == []
@@ -374,7 +374,7 @@ def test_attest_and_a_job_step_send_only_server_fields(signing_key):
 def test_a_batch_sends_only_server_fields(signing_key):
     shape = server_shape()
     seen: list[httpx.Request] = []
-    client = sync_client(responder(seen, body=BATCH), signing_key=signing_key)
+    client = sync_client(responder(seen, body=batch_answer), signing_key=signing_key)
     row = {key: value for key, value in FULL_RUN.items() if key != "attested_context"}
     row["attested_context"] = {"actor_id": "u-1"}
     model_row = ExecuteRequest(payload_text="hello", **INPUTS, attested_context=AttestedContext())

@@ -30,7 +30,7 @@ from tests.test_jobs import (
     sync_client,
     vector_public_key,
 )
-from tests.test_parity import BATCH, DETERMINISM, responder
+from tests.test_parity import BATCH, batch_answer, DETERMINISM, responder
 from tests.test_signing import INPUTS, inner
 from verdifax import (
     APIError,
@@ -669,7 +669,7 @@ async def test_async_attest_and_execute_sign_the_policy_fields():
 def test_a_signed_batch_row_carries_the_policy_fields():
     seen: list[httpx.Request] = []
     rows = [{**ACTOR_ARGS, **POLICY_FIELDS}, {**ARGS, "payload": "other"}]
-    sync_client(responder(seen, body=BATCH)).execute_batch(rows)
+    sync_client(responder(seen, body=batch_answer)).execute_batch(rows)
     first, second = sent_body(seen[0])["runs"]
     assert_policy_fields(inner(first))
     assert_verifies(first, b"hello")
@@ -696,7 +696,7 @@ def test_a_batch_row_model_carries_the_policy_fields():
 
 async def test_async_batch_row_carries_the_policy_fields():
     seen: list[httpx.Request] = []
-    async with async_client(responder(seen, body=BATCH)) as client:
+    async with async_client(responder(seen, body=batch_answer)) as client:
         await client.execute_batch([{**ACTOR_ARGS, **POLICY_FIELDS}])
     assert_policy_fields(inner(sent_body(seen[0])["runs"][0]))
 

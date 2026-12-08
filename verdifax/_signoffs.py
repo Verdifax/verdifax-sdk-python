@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Union
 
 from ._signing import _ed25519_private_key_class, _signing_nonce, _signing_time, _utf8
-from ._validation import validate_hex64, validate_positive_id
+from ._validation import validate_hex64, validate_job_name, validate_positive_id
 from .exceptions import ValidationError, VerdifaxError
 from .models import SignOffTarget
 
@@ -88,8 +88,13 @@ def signoff_preimage(
 
     Raises:
         ValidationError: If a value is not text or holds a zero byte, which
-            would make the joined bytes ambiguous, or ``run_id`` is not an
-            ``int``.
+            would make the joined bytes ambiguous; ``previous_signoff_hash``
+            or the target's ``digest`` is not 64 lowercase hex characters;
+            the target's ``kind`` is not record, receipt or job; its
+            ``run_id`` is not a whole number of 1 or more; a job target has
+            no valid ``job_id`` or another target has one; ``decision`` is
+            not approve or reject; or ``note_hash`` is neither empty nor 64
+            lowercase hex characters. These are the R SDK's checks.
     """
     fields = _target_fields(target)
     run_id = fields.get("run_id")
@@ -108,6 +113,23 @@ def signoff_preimage(
         _text(signed_at, "signed_at"),
         _text(nonce, "nonce"),
     )
+    if run_id < 1:
+        raise ValidationError(f"target run_id must be a positive whole number, got {run_id}")
+    validate_hex64(previous_signoff_hash, "previous_signoff_hash")
+    kind = fields.get("kind")
+    if kind not in SIGNOFF_TARGET_KINDS:
+        raise ValidationError(
+            f"target kind must be one of {', '.join(SIGNOFF_TARGET_KINDS)}, got {kind!r}"
+        )
+    validate_hex64(fields.get("digest"), "target digest")  # type: ignore[arg-type]
+    if kind == "job":
+        validate_job_name(fields.get("job_id"), "target job_id")
+    elif fields.get("job_id") not in (None, ""):
+        raise ValidationError("target job_id is for a job target only")
+    if decision not in SIGNOFF_DECISIONS:
+        raise ValidationError(f"decision must be approve or reject, got {decision!r}")
+    if note_hash != "":
+        validate_hex64(note_hash, "note_hash")
     return "\x00".join(values).encode("utf-8")
 
 

@@ -123,19 +123,33 @@ def _hash_value(value: str, salt: str) -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+def _print_progress(index: int, total: int, sealed: int, failed: int) -> None:
+    """Every 50 rows, say how many rows were processed and how each ended."""
+    if (index + 1) % 50 == 0:
+        print(f"  {index + 1}/{total} rows processed ({sealed} sealed, {failed} failed)…")
+
+
 def _run_shadow(args: argparse.Namespace) -> int:
     src = Path(args.csv_path)
     if not src.exists():
         print(f"error: {src} not found", file=sys.stderr)
         return 2
 
-    with src.open(newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        if not reader.fieldnames:
-            print("error: CSV has no header row", file=sys.stderr)
-            return 2
-        header = list(reader.fieldnames)
-        rows = list(reader)
+    try:
+        with src.open(newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            if not reader.fieldnames:
+                print("error: CSV has no header row", file=sys.stderr)
+                return 2
+            header = list(reader.fieldnames)
+            rows = list(reader)
+    except UnicodeDecodeError as exc:
+        print(
+            f"error: {src} is not UTF-8 text (byte {exc.start} cannot be read as UTF-8); "
+            "save the CSV as UTF-8 and run again",
+            file=sys.stderr,
+        )
+        return 2
 
     if args.limit > 0:
         rows = rows[: args.limit]
@@ -208,6 +222,15 @@ def _run_shadow(args: argparse.Namespace) -> int:
         writer = csv.writer(out_f)
         writer.writerow(["row_index", "status", "run_id", "manifest_hash", "error"])
         for i, row in enumerate(rows):
+            # csv.DictReader keeps cells past the header under the key None.
+            extra = row.get(None)
+            if extra:
+                writer.writerow(
+                    [i, "failed", "", "", f"row has {len(extra)} more cells than the header"]
+                )
+                failed += 1
+                _print_progress(i, len(rows), sealed, failed)
+                continue
             transformed = dict(row)
             for col in hash_cols:
                 transformed[col] = _hash_value(row.get(col) or "", args.salt)
@@ -235,8 +258,7 @@ def _run_shadow(args: argparse.Namespace) -> int:
                         f"({sealed} rows sealed so far are unaffected.)"
                     )
                     break
-            if (i + 1) % 50 == 0:
-                print(f"  {i + 1}/{len(rows)} rows sealed…")
+            _print_progress(i, len(rows), sealed, failed)
 
     print()
     print(f"done: {sealed} sealed, {failed} failed")

@@ -97,6 +97,21 @@ def _utf8(value: Any, field_name: str) -> bytes:
         raise ValidationError(f"{field_name} cannot be signed: it is not valid Unicode") from exc
 
 
+def _refuse_zero_bytes(fields: Any) -> None:
+    """Refuse a field holding a zero byte: joined with zero bytes, it would
+    let two different inputs give one preimage."""
+    for name, value in fields:
+        if isinstance(value, str) and "\x00" in value:
+            raise ValidationError(f"{name} cannot be signed: it holds a zero byte")
+
+
+def _require_signed_field(body: Mapping[str, Any], name: str) -> None:
+    """Refuse a request body with no ``name``: the server refuses it too."""
+    value = body.get(name)
+    if not isinstance(value, str) or not value:
+        raise ValidationError(f"{name} is required to sign a request")
+
+
 def payload_hash(body: Mapping[str, Any]) -> str:
     """Hash what the server treats as the payload.
 
@@ -119,7 +134,20 @@ def request_signature_preimage(
 
     Matches the orchestrator's ``RequestSignaturePreimage``. A client sends
     version 2: see :func:`request_signature_preimage_v2`.
+
+    Raises:
+        ValidationError: If a field holds a zero byte.
     """
+    _refuse_zero_bytes(
+        (
+            ("payload_digest", payload_digest),
+            ("program_id", program_id),
+            ("route_id", route_id),
+            ("registry_record_hash", registry_record_hash),
+            ("signed_at", signed_at),
+            ("nonce", nonce),
+        )
+    )
     fields = (
         _REQUEST_SIGNATURE_FORM,
         payload_digest,
@@ -147,8 +175,27 @@ def request_signature_preimage_v2(
 
     ``job`` is a job block in its sorted form, or ``None``. Matches the
     orchestrator's ``RequestSignaturePreimageV2``.
+
+    Raises:
+        ValidationError: If a field holds a zero byte.
     """
     link = job or {}
+    _refuse_zero_bytes(
+        (
+            ("body_digest", body_digest),
+            ("payload_digest", payload_digest),
+            ("program_id", program_id),
+            ("route_id", route_id),
+            ("registry_record_hash", registry_record_hash),
+            ("ai_output_digest", ai_output_digest),
+            ("job_id", link.get("job_id", "")),
+            ("step_id", link.get("step_id", "")),
+            *(("previous_record_hashes", v) for v in link.get("previous_record_hashes", ())),
+            *(("external_previous", v) for v in link.get("external_previous", ())),
+            ("signed_at", signed_at),
+            ("nonce", nonce),
+        )
+    )
     fields = (
         _REQUEST_SIGNATURE_FORM_V2,
         body_digest,
@@ -174,7 +221,13 @@ def request_key_change_preimage(new_public_key: str, signed_at: str, nonce: str)
 
     ``new_public_key`` is the new key in base64, or empty when clearing.
     Matches the orchestrator's ``RequestKeyChangePreimage``.
+
+    Raises:
+        ValidationError: If a field holds a zero byte.
     """
+    _refuse_zero_bytes(
+        (("new_public_key", new_public_key), ("signed_at", signed_at), ("nonce", nonce))
+    )
     fields = (_REQUEST_KEY_CHANGE_FORM, new_public_key, signed_at, nonce)
     return "\x00".join(fields).encode("utf-8")
 
@@ -334,6 +387,7 @@ def sign_request_v2(
     has already seen is refused.
     """
     key = load_signing_key(signing_key)
+    _require_signed_field(body, "program_id")
     if body.get("job") is not None:
         body = {**body, "job": job_block(body["job"])}
     return sign_envelope(key, body, signed_at, nonce)
@@ -348,6 +402,8 @@ def sign_body(
     """Build the version 1 ``request_signature`` block for one request body."""
     signed_at = _signing_time() if signed_at is None else signed_at
     nonce = _signing_nonce() if nonce is None else nonce
+    for name in ("program_id", "route_id", "registry_record_hash"):
+        _require_signed_field(body, name)
     _utf8(body["route_id"], "route_id")
     preimage = request_signature_preimage(
         payload_hash(body),
@@ -433,6 +489,8 @@ def policy_activation_signature(
     nonce: Optional[str] = None,
 ) -> dict[str, str]:
     """The ``signature`` block of an activation, signed by ``key``."""
+    if not isinstance(chain_id, str) or not chain_id:
+        raise ValidationError("chain_id is required")
     validate_hex64(document_hash, "document_hash")
     validate_hex64(previous_activation_hash, "previous_activation_hash")
     signed_at = _signing_time() if signed_at is None else signed_at
