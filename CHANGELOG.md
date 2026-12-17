@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0
+
+- **Hardware setting.** `set_account_setting("hardware", value)` sets whether the account's runs must carry a verified hardware report. `value` is `required` (a run whose hardware report fails halts with no record, leaving only its sealed failure receipt), `not_required` (such a run seals without one, and its record says so) or `required:aws-sev-snp` (required, and only from that platform). The owner key's request key signs `setting.hardware`, like the other settings. A value the server refuses is refused before sending; `check_hardware_setting` is the check.
+- `get_account()` returns `hardware`: the requirement the account's runs run under, `value` and `source` (`account` when the owner chose it, `default` when the owner has not, `server` when the server requires hardware for every run).
+- Each run's record discloses the requirement it ran under as `execution_record.hardware_requirement`; `verdifax-verify` v0.48.0 and later checks it.
+- The user agent is `verdifax-python/1.20.0`.
+
 ## 1.19.0
 
 Retry-After is honored, inputs the SDK refuses before sending are checked by one rule in all four SDKs, a failed job step is given back, and webhook headers are read the same way everywhere. Answers that are not what the server sends raise the SDK's own error.

@@ -1993,6 +1993,16 @@ def test_the_readme_states_the_signal_feed_facts():
 def test_the_changelog_opens_with_the_newest_release_and_the_earlier_releases_follow():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     opening = changelog.split("\n## ", 2)[1]
+    assert opening.startswith("1.20.0\n")
+    for phrase in (
+        "hardware",
+        "setting.hardware",
+        "check_hardware_setting",
+        "verdifax-python/1.20.0",
+    ):
+        assert phrase in opening, phrase
+    changelog = "\n## ".join([changelog.split("\n## ", 2)[0], changelog.split("\n## ", 2)[2]])
+    opening = changelog.split("\n## ", 2)[1]
     assert opening.startswith("1.19.0\n")
     for phrase in ("Retry-After", "async_from_env", "AuthError", "verdifax-python/1.19.0"):
         assert phrase in opening, phrase

@@ -311,14 +311,27 @@ def test_the_settings_are_the_servers():
         "verdifax-deletion": "setting.verdifax_deletion",
         "verdifax-stop": "setting.verdifax_stop",
         "owner-reads": "setting.owner_reads",
+        "hardware": "setting.hardware",
     }
+
+
+def _setting_values(setting: str) -> list[str]:
+    if setting == "hardware":
+        return ["required", "not_required", "required:aws-sev-snp"]
+    return ["allowed", "blocked"]
 
 
 # ── set_account_setting ───────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("setting, change", sorted(ACCOUNT_SETTING_CHANGES.items()))
-@pytest.mark.parametrize("value", ["allowed", "blocked"])
+@pytest.mark.parametrize(
+    "setting, change, value",
+    [
+        (setting, change, value)
+        for setting, change in sorted(ACCOUNT_SETTING_CHANGES.items())
+        for value in _setting_values(setting)
+    ],
+)
 def test_set_account_setting_reads_the_account_and_signs_the_change(setting, change, value):
     seen: list[httpx.Request] = []
     answered: list[dict[str, Any]] = []
@@ -781,3 +794,35 @@ def test_the_readme_lists_the_new_methods_and_the_helper():
     assert "`verdifax.owner_change_preimage(account, change, subject, signed_at, nonce)`" in readme
     for kind in ("`account.changed`", "`run.deleted`"):
         assert kind in readme, kind
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "allowed",
+        "blocked",
+        "",
+        "Required",
+        "required:",
+        "required:gcp",
+        "required:aws-sev-snp,aws-sev-snp",
+        "not_required:aws-sev-snp",
+        None,
+        1,
+    ],
+)
+def test_a_hardware_value_the_server_refuses_is_refused_before_sending(value):
+    seen: list[httpx.Request] = []
+    client = sync_client(owner_server(seen, []))
+    with pytest.raises(ValidationError):
+        client.set_account_setting("hardware", value)
+    assert seen == []
+
+
+@pytest.mark.parametrize("value", ["required", "not_required"])
+def test_an_allowed_or_blocked_setting_refuses_a_hardware_value(value):
+    seen: list[httpx.Request] = []
+    client = sync_client(owner_server(seen, []))
+    with pytest.raises(ValidationError):
+        client.set_account_setting("owner-reads", value)
+    assert seen == []

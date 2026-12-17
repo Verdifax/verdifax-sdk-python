@@ -1162,7 +1162,12 @@ class VerdifaxClient:
             the account's policy changes, ``time_zone``, and the owner's two
             settings, ``owner_replacement`` and ``verdifax_deletion``, and
             ``owner_reads``, each ``allowed`` or ``blocked`` (see
-            :meth:`set_account_setting`).
+            :meth:`set_account_setting`), and ``hardware``, the hardware
+            requirement the account's runs run under: ``value``
+            (``required``, ``not_required`` or ``required:`` with platforms)
+            and ``source`` (``account`` when the owner chose it, ``default``
+            when the owner has not, ``server`` when the server requires
+            hardware for every run).
         """
         return self._get_json(ACCOUNT_PATH)
 
@@ -1192,13 +1197,20 @@ class VerdifaxClient:
         ``owner-reads`` is ``allowed``, the owner key reads the record,
         receipts and reports of every run of the account, and the attestation
         receipts of every key of the account; it is ``blocked``
-        until the owner allows it. Each change is sealed in the account's signal
+        until the owner allows it. ``hardware`` decides whether the
+        account's runs must carry a verified hardware report: ``required``
+        (a run whose hardware report fails halts with no record, leaving only its sealed failure receipt),
+        ``not_required`` (such a run seals without one, and its record says
+        so) or ``required:aws-sev-snp`` (required, and only from that
+        platform). Each run's record discloses the requirement it ran under.
+        Each change is sealed in the account's signal
         feed as an ``account.changed`` event, decided by the owner.
 
         Args:
             setting: ``owner-replacement``, ``verdifax-deletion``,
-                ``verdifax-stop`` or ``owner-reads``.
-            value: ``allowed`` or ``blocked``.
+                ``verdifax-stop``, ``owner-reads`` or ``hardware``.
+            value: ``allowed`` or ``blocked``; for ``hardware``, a hardware
+                value (see above).
             account_id: The account's label, such as ``account-7``. Without
                 it the client reads it from ``GET /account`` first.
 

@@ -591,8 +591,40 @@ ACCOUNT_SETTING_CHANGES = {
     "verdifax-stop": "setting.verdifax_stop",
     # While allowed, the owner key reads every run of its account.
     "owner-reads": "setting.owner_reads",
+    # Whether the account's runs must carry a verified hardware report.
+    "hardware": "setting.hardware",
 }
 ACCOUNT_SETTING_VALUES = ("allowed", "blocked")
+# The hardware setting's values: "required", "not_required", or "required:"
+# with the hardware platforms the account accepts, each once (the
+# orchestrator's CheckHardwareSetting). "aws-sev-snp" is AMD SEV-SNP on AWS.
+HARDWARE_REQUIRED = "required"
+HARDWARE_NOT_REQUIRED = "not_required"
+HARDWARE_PLATFORMS = ("aws-sev-snp",)
+
+
+def check_hardware_setting(value: Any) -> str:
+    """Check a value of the ``hardware`` setting and return it.
+
+    Raises:
+        ValidationError: If ``value`` is not ``required``, ``not_required``
+            or ``required:`` followed by known platforms, comma separated,
+            each once.
+    """
+    if isinstance(value, str) and value in (HARDWARE_REQUIRED, HARDWARE_NOT_REQUIRED):
+        return value
+    if isinstance(value, str) and value.startswith(HARDWARE_REQUIRED + ":"):
+        platforms = value[len(HARDWARE_REQUIRED) + 1 :].split(",")
+        if all(p in HARDWARE_PLATFORMS for p in platforms) and len(set(platforms)) == len(
+            platforms
+        ):
+            return value
+    raise ValidationError(
+        'hardware value must be "required", "not_required" or "required:" followed by '
+        f"{', '.join(HARDWARE_PLATFORMS)} (comma separated, each once), got {value!r}"
+    )
+
+
 # The change an owner's deletion signature names: the feed kind of its tombstone.
 RUN_DELETED_CHANGE = "run.deleted"
 # An account's label as records seal it (the orchestrator's AccountLabel).
@@ -624,14 +656,17 @@ def account_setting_change(setting: Any, value: Any) -> str:
 
     Raises:
         ValidationError: If ``setting`` is not ``owner-replacement``,
-            ``verdifax-deletion``, ``verdifax-stop`` or ``owner-reads``, or ``value`` is not
-            ``allowed`` or ``blocked``.
+            ``verdifax-deletion``, ``verdifax-stop``, ``owner-reads`` or ``hardware``, or
+            ``value`` is not ``allowed`` or ``blocked`` (for ``hardware``, not a
+            hardware value, :func:`check_hardware_setting`).
     """
     if not isinstance(setting, str) or setting not in ACCOUNT_SETTING_CHANGES:
         raise ValidationError(
             "setting must be one of " f"{', '.join(ACCOUNT_SETTING_CHANGES)}, got {setting!r}"
         )
-    if not isinstance(value, str) or value not in ACCOUNT_SETTING_VALUES:
+    if setting == "hardware":
+        check_hardware_setting(value)
+    elif not isinstance(value, str) or value not in ACCOUNT_SETTING_VALUES:
         raise ValidationError(
             f"value must be one of {', '.join(ACCOUNT_SETTING_VALUES)}, got {value!r}"
         )
@@ -1034,6 +1069,10 @@ __all__ = [
     "run_deletion",
     "ACCOUNT_SETTING_CHANGES",
     "ACCOUNT_SETTING_VALUES",
+    "HARDWARE_NOT_REQUIRED",
+    "HARDWARE_PLATFORMS",
+    "HARDWARE_REQUIRED",
+    "check_hardware_setting",
     "ACCOUNT_SETTINGS_PATH",
     "RUN_DELETED_CHANGE",
     "ACCOUNT_TIME_ZONE_PATH",
