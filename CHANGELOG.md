@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0
+
+- **Restore-gap setting.** `set_account_setting("skip-gaps-after-clean-handoff", value)` sets whether the account skips its restore gaps after a handoff that lost nothing: the machine that stopped did so in order, and the restored database holds every place it had. `value` is `blocked` (the default: every chain gets its gap after every restore) or `allowed`. The owner key's request key signs `setting.skip_gaps_after_clean_handoff`, like the other settings.
+- `get_account()` returns `skip_gaps_after_clean_handoff`, `allowed` or `blocked`; `verdifax-verify` v0.49.0 and later knows the change.
+- The user agent is `verdifax-python/1.21.0`.
+
 ## 1.20.0
 
 - **Hardware setting.** `set_account_setting("hardware", value)` sets whether the account's runs must carry a verified hardware report. `value` is `required` (a run whose hardware report fails halts with no record, leaving only its sealed failure receipt), `not_required` (such a run seals without one, and its record says so) or `required:aws-sev-snp` (required, and only from that platform). The owner key's request key signs `setting.hardware`, like the other settings. A value the server refuses is refused before sending; `check_hardware_setting` is the check.

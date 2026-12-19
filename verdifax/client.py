@@ -1167,7 +1167,8 @@ class VerdifaxClient:
             (``required``, ``not_required`` or ``required:`` with platforms)
             and ``source`` (``account`` when the owner chose it, ``default``
             when the owner has not, ``server`` when the server requires
-            hardware for every run).
+            hardware for every run), and ``skip_gaps_after_clean_handoff``,
+            ``allowed`` or ``blocked`` (see :meth:`set_account_setting`).
         """
         return self._get_json(ACCOUNT_PATH)
 
@@ -1203,12 +1204,18 @@ class VerdifaxClient:
         ``not_required`` (such a run seals without one, and its record says
         so) or ``required:aws-sev-snp`` (required, and only from that
         platform). Each run's record discloses the requirement it ran under.
+        While ``skip-gaps-after-clean-handoff`` is ``allowed``, the account
+        skips its restore gaps after a handoff that lost nothing (the machine
+        that stopped did so in order, and the restored database holds every
+        place it had); it is ``blocked`` until the owner allows it, so every
+        chain gets its gap after every restore.
         Each change is sealed in the account's signal
         feed as an ``account.changed`` event, decided by the owner.
 
         Args:
             setting: ``owner-replacement``, ``verdifax-deletion``,
-                ``verdifax-stop``, ``owner-reads`` or ``hardware``.
+                ``verdifax-stop``, ``owner-reads``, ``hardware`` or
+                ``skip-gaps-after-clean-handoff``.
             value: ``allowed`` or ``blocked``; for ``hardware``, a hardware
                 value (see above).
             account_id: The account's label, such as ``account-7``. Without

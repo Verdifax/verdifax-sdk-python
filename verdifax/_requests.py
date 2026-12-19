@@ -593,6 +593,9 @@ ACCOUNT_SETTING_CHANGES = {
     "owner-reads": "setting.owner_reads",
     # Whether the account's runs must carry a verified hardware report.
     "hardware": "setting.hardware",
+    # Whether the account skips its restore gaps after a handoff that lost
+    # nothing.
+    "skip-gaps-after-clean-handoff": "setting.skip_gaps_after_clean_handoff",
 }
 ACCOUNT_SETTING_VALUES = ("allowed", "blocked")
 # The hardware setting's values: "required", "not_required", or "required:"
@@ -656,7 +659,8 @@ def account_setting_change(setting: Any, value: Any) -> str:
 
     Raises:
         ValidationError: If ``setting`` is not ``owner-replacement``,
-            ``verdifax-deletion``, ``verdifax-stop``, ``owner-reads`` or ``hardware``, or
+            ``verdifax-deletion``, ``verdifax-stop``, ``owner-reads``, ``hardware`` or
+            ``skip-gaps-after-clean-handoff``, or
             ``value`` is not ``allowed`` or ``blocked`` (for ``hardware``, not a
             hardware value, :func:`check_hardware_setting`).
     """

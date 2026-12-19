@@ -312,6 +312,7 @@ def test_the_settings_are_the_servers():
         "verdifax-stop": "setting.verdifax_stop",
         "owner-reads": "setting.owner_reads",
         "hardware": "setting.hardware",
+        "skip-gaps-after-clean-handoff": "setting.skip_gaps_after_clean_handoff",
     }
 
 
