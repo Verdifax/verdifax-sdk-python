@@ -31,6 +31,13 @@ from ._requests import (
     account_key_path,
     account_label,
     account_setting_answer,
+    ACCOUNT_PROGRAMS_PATH,
+    ACCOUNT_PROGRAMS_REVOKE_PATH,
+    check_program_record,
+    program_registration_answer,
+    program_registration_body,
+    program_revocation_answer,
+    program_revocation_body,
     account_setting_body,
     account_setting_change,
     account_setting_path,
@@ -2022,6 +2029,110 @@ class VerdifaxClient:
             The same object as :meth:`publish_run`, with ``public`` false.
         """
         return self._send_json("POST", publication_path(run_id, "unpublish"))
+
+    def register_account_program(
+        self,
+        program_id: str,
+        program_version: str,
+        program_hash: str,
+        hardware_class: str,
+        routes: Sequence[str],
+        account_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Register a program record in the account's own list with ``POST /account/programs`` (owner key).
+
+        A run of an account whose program check is required (``program-check``,
+        see :meth:`set_account_setting`; production's default) is refused
+        unless it names an active record of its own account's list by its
+        ``registry_record_hash``. This client computes the record's hash
+        (:func:`program_record_hash`) and signs ``program.registered`` over it
+        with its ``signing_key``, the owner key's request key; the change is
+        sealed in the account's signal feed. Registering the same record again
+        changes nothing and seals nothing.
+
+        Args:
+            program_id: 64 lowercase hex characters naming the program; runs
+                send it as ``program_id``.
+            program_version: The owner's label for this version, 1 to 64 bytes.
+            program_hash: 64 lowercase hex characters: the SHA-256 of the
+                program's content as the owner defines it.
+            hardware_class: ``SEV_SNP_VM`` (a run must carry a verified
+                hardware report), ``NONE_DEVELOPMENT`` (with or without) or
+                ``TPM2_PHYSICAL`` (refused at run time until attestable).
+            routes: The routes the program may run on, 1 to 256, each once.
+            account_id: The account's label, such as ``account-7``. Without
+                it the client reads it from ``GET /account`` first.
+
+        Returns:
+            The server's object: ``ok``, ``record`` (with ``record_hash``, the
+            value runs send as ``registry_record_hash``) and
+            ``account_change``, the sealed record, or ``None`` when the record
+            was already registered. Both are checked against what was sent.
+
+        Raises:
+            ValidationError: If a field is not one the server takes, or this
+                client has no ``signing_key``, before anything is sent.
+            VerdifaxError: If the answer's record has another hash, or the
+                sealed change does not carry what was sent.
+            APIError: For a non-2xx response, for example 409 when the same
+                program and version are registered with other content.
+            ConnectionError: If the API was unreachable.
+        """
+        listed = check_program_record(
+            program_id, program_version, program_hash, hardware_class, routes
+        )
+        key = refuse_unsigned_owner_change(self._signing_key, "register_account_program")
+        account = self._owner_account(account_id)
+        body = program_registration_body(
+            key, account, program_id, program_version, program_hash, hardware_class, listed
+        )
+        answer = self._send_json("POST", ACCOUNT_PROGRAMS_PATH, body)
+        return program_registration_answer(answer, body, key)
+
+    def revoke_account_program(
+        self, record_hash: str, account_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Revoke a program record of the account's list with ``POST /account/programs/revoke`` (owner key).
+
+        The owner signs ``program.revoked`` over the record hash; the change
+        is sealed in the account's signal feed, and a later run naming the
+        record is refused.
+
+        Args:
+            record_hash: The program record's hash.
+            account_id: The account's label, such as ``account-7``. Without
+                it the client reads it from ``GET /account`` first.
+
+        Returns:
+            The server's object: ``ok``, ``record_hash``, ``revoked`` and
+            ``account_change``, checked against what was sent.
+
+        Raises:
+            ValidationError: If ``record_hash`` is not 64 lowercase hex
+                characters, or this client has no ``signing_key``.
+            VerdifaxError: If the sealed change does not carry what was sent.
+            APIError: 404 for a record the list does not hold, 409 for one
+                already revoked.
+            ConnectionError: If the API was unreachable.
+        """
+        validate_hex64(record_hash, "record_hash")
+        key = refuse_unsigned_owner_change(self._signing_key, "revoke_account_program")
+        account = self._owner_account(account_id)
+        body = program_revocation_body(key, account, record_hash)
+        answer = self._send_json("POST", ACCOUNT_PROGRAMS_REVOKE_PATH, body)
+        return program_revocation_answer(answer, body, key)
+
+    def list_account_programs(self) -> dict[str, Any]:
+        """The account's own program records, from ``GET /account/programs`` (owner key).
+
+        Returns:
+            The server's object: ``ok``, ``count``, ``records`` (newest
+            first, each with ``record_hash`` and ``status`` ``active`` or
+            ``revoked``) and ``program_check``, the check the account's runs
+            run under: ``value`` (``required`` or ``not_required``) and
+            ``source`` (``account``, ``default`` or ``server``).
+        """
+        return self._get_json(ACCOUNT_PROGRAMS_PATH)
 
     def delete_run(
         self, run_id: int, record_hash: str, account_id: Optional[str] = None

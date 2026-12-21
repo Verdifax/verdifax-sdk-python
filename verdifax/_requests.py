@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 from urllib.parse import quote
@@ -596,6 +597,8 @@ ACCOUNT_SETTING_CHANGES = {
     # Whether the account skips its restore gaps after a handoff that lost
     # nothing.
     "skip-gaps-after-clean-handoff": "setting.skip_gaps_after_clean_handoff",
+    # Whether the account's runs must name a program its owner registered.
+    "program-check": "setting.program_check",
 }
 ACCOUNT_SETTING_VALUES = ("allowed", "blocked")
 # The hardware setting's values: "required", "not_required", or "required:"
@@ -626,6 +629,183 @@ def check_hardware_setting(value: Any) -> str:
         'hardware value must be "required", "not_required" or "required:" followed by '
         f"{', '.join(HARDWARE_PLATFORMS)} (comma separated, each once), got {value!r}"
     )
+
+
+# The program-check setting's values (the orchestrator's CheckProgramSetting).
+PROGRAM_CHECK_REQUIRED = "required"
+PROGRAM_CHECK_NOT_REQUIRED = "not_required"
+PROGRAM_CHECK_VALUES = (PROGRAM_CHECK_REQUIRED, PROGRAM_CHECK_NOT_REQUIRED)
+
+# The account's own program list (December 20, 2026).
+ACCOUNT_PROGRAMS_PATH = "/account/programs"
+ACCOUNT_PROGRAMS_REVOKE_PATH = "/account/programs/revoke"
+PROGRAM_REGISTERED_CHANGE = "program.registered"
+PROGRAM_REVOKED_CHANGE = "program.revoked"
+# SEV_SNP_VM: a run of the program must carry a verified hardware report.
+# NONE_DEVELOPMENT: a run may run with or without hardware. TPM2_PHYSICAL is
+# registered but refused at run time until it is attestable.
+PROGRAM_HARDWARE_CLASSES = ("SEV_SNP_VM", "NONE_DEVELOPMENT", "TPM2_PHYSICAL")
+_PROGRAM_MAX_VERSION_BYTES = 64
+_PROGRAM_MAX_ROUTES = 256
+_PROGRAM_MAX_ROUTE_BYTES = 200
+
+
+def program_record_hash(
+    program_id: str,
+    program_version: str,
+    program_hash: str,
+    hardware_class: str,
+    routes: Sequence[str],
+) -> str:
+    """The hash of a program record, as the server computes it.
+
+    SHA-256 over ``program.registry.v1.`` followed by ``program_id``,
+    ``program_version``, ``program_hash``, ``hardware_class`` and each route
+    in sorted order, each written as its length in UTF-8 bytes, a colon and
+    the field. The owner signs this hash to register or revoke the record.
+    """
+    parts = [program_id, program_version, program_hash, hardware_class, *sorted(routes)]
+    text = "program.registry.v1." + "".join(f"{len(p.encode('utf-8'))}:{p}" for p in parts)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def check_program_record(
+    program_id: Any, program_version: Any, program_hash: Any, hardware_class: Any, routes: Any
+) -> list[str]:
+    """Check a program record before it is signed; return its routes as a list.
+
+    Raises:
+        ValidationError: If ``program_id`` or ``program_hash`` is not 64
+            lowercase hex characters, ``program_version`` is not 1 to 64
+            bytes, ``hardware_class`` is not one the server takes, or
+            ``routes`` is not 1 to 256 distinct strings of 1 to 200 bytes.
+    """
+    validate_hex64(program_id, "program_id")
+    validate_hex64(program_hash, "program_hash")
+    if (
+        not isinstance(program_version, str)
+        or not 1 <= len(program_version.encode("utf-8")) <= _PROGRAM_MAX_VERSION_BYTES
+    ):
+        raise ValidationError(
+            f"program_version must be 1 to {_PROGRAM_MAX_VERSION_BYTES} bytes, got {program_version!r}"
+        )
+    if hardware_class not in PROGRAM_HARDWARE_CLASSES:
+        raise ValidationError(
+            f"hardware_class must be one of {', '.join(PROGRAM_HARDWARE_CLASSES)}, got {hardware_class!r}"
+        )
+    if isinstance(routes, (str, bytes)) or not isinstance(routes, Sequence):
+        raise ValidationError("routes must be a list of route names")
+    listed = list(routes)
+    if not 1 <= len(listed) <= _PROGRAM_MAX_ROUTES:
+        raise ValidationError(
+            f"routes must hold 1 to {_PROGRAM_MAX_ROUTES} routes, got {len(listed)}"
+        )
+    for route in listed:
+        if (
+            not isinstance(route, str)
+            or not 1 <= len(route.encode("utf-8")) <= _PROGRAM_MAX_ROUTE_BYTES
+        ):
+            raise ValidationError(
+                f"each route must be 1 to {_PROGRAM_MAX_ROUTE_BYTES} bytes, got {route!r}"
+            )
+    if len(set(listed)) != len(listed):
+        raise ValidationError("routes must name each route once")
+    return listed
+
+
+def program_registration_body(
+    key: "Ed25519PrivateKey",
+    account: str,
+    program_id: str,
+    program_version: str,
+    program_hash: str,
+    hardware_class: str,
+    routes: list[str],
+) -> dict[str, Any]:
+    """The body of ``POST /account/programs``: the record and the owner's signature over its hash."""
+    record_hash = program_record_hash(
+        program_id, program_version, program_hash, hardware_class, routes
+    )
+    return {
+        "program_id": program_id,
+        "program_version": program_version,
+        "program_hash": program_hash,
+        "hardware_class": hardware_class,
+        "routes": routes,
+        "owner_signature": owner_change_signature(
+            key, account, PROGRAM_REGISTERED_CHANGE, record_hash
+        ),
+    }
+
+
+def program_revocation_body(
+    key: "Ed25519PrivateKey", account: str, record_hash: str
+) -> dict[str, Any]:
+    """The body of ``POST /account/programs/revoke``."""
+    return {
+        "record_hash": record_hash,
+        "owner_signature": owner_change_signature(
+            key, account, PROGRAM_REVOKED_CHANGE, record_hash
+        ),
+    }
+
+
+def program_registration_answer(
+    response_body: Any, sent: Mapping[str, Any], key: "Ed25519PrivateKey"
+) -> dict[str, Any]:
+    """The answer of ``POST /account/programs``, checked against what was sent.
+
+    The answer's ``record`` must carry the hash this client computed.
+    ``account_change`` is ``None`` when the same record was already
+    registered; otherwise it must carry ``program.registered``, the record
+    hash, ``decided_by`` ``owner`` and the owner's signature that was sent.
+
+    Raises:
+        VerdifaxError: If the answer has no record, the record has another
+            hash, or the sealed change does not carry what was sent.
+    """
+    record_hash = program_record_hash(
+        sent["program_id"],
+        sent["program_version"],
+        sent["program_hash"],
+        sent["hardware_class"],
+        sent["routes"],
+    )
+    if not isinstance(response_body, dict) or not isinstance(response_body.get("record"), Mapping):
+        raise VerdifaxError("the server's answer has no program record")
+    if response_body["record"].get("record_hash") != record_hash:
+        raise VerdifaxError(
+            "the server's program record has another record_hash than this client computed"
+        )
+    if "account_change" not in response_body:
+        raise VerdifaxError("the server's answer has no account_change")
+    change = response_body["account_change"]
+    if change is None:
+        return response_body
+    if not isinstance(change, Mapping):
+        raise VerdifaxError("the server's account_change is not a record")
+    expected = {"action": PROGRAM_REGISTERED_CHANGE, "value": record_hash}
+    _check_owner_record(change, sent, key, "program registration record", expected)
+    return response_body
+
+
+def program_revocation_answer(
+    response_body: Any, sent: Mapping[str, Any], key: "Ed25519PrivateKey"
+) -> dict[str, Any]:
+    """The answer of ``POST /account/programs/revoke``, checked against what was sent.
+
+    Raises:
+        VerdifaxError: If the answer has no ``account_change`` record, or it
+            does not carry ``program.revoked``, the record hash, ``decided_by``
+            ``owner`` and the owner's signature that was sent.
+    """
+    change = response_body.get("account_change") if isinstance(response_body, dict) else None
+    if not isinstance(change, Mapping):
+        raise VerdifaxError("the server's answer has no account_change record")
+    expected = {"action": PROGRAM_REVOKED_CHANGE, "value": sent["record_hash"]}
+    _check_owner_record(change, sent, key, "program revocation record", expected)
+    result: dict[str, Any] = response_body
+    return result
 
 
 # The change an owner's deletion signature names: the feed kind of its tombstone.
@@ -659,10 +839,11 @@ def account_setting_change(setting: Any, value: Any) -> str:
 
     Raises:
         ValidationError: If ``setting`` is not ``owner-replacement``,
-            ``verdifax-deletion``, ``verdifax-stop``, ``owner-reads``, ``hardware`` or
-            ``skip-gaps-after-clean-handoff``, or
+            ``verdifax-deletion``, ``verdifax-stop``, ``owner-reads``, ``hardware``,
+            ``skip-gaps-after-clean-handoff`` or ``program-check``, or
             ``value`` is not ``allowed`` or ``blocked`` (for ``hardware``, not a
-            hardware value, :func:`check_hardware_setting`).
+            hardware value, :func:`check_hardware_setting`; for
+            ``program-check``, not ``required`` or ``not_required``).
     """
     if not isinstance(setting, str) or setting not in ACCOUNT_SETTING_CHANGES:
         raise ValidationError(
@@ -670,6 +851,11 @@ def account_setting_change(setting: Any, value: Any) -> str:
         )
     if setting == "hardware":
         check_hardware_setting(value)
+    elif setting == "program-check":
+        if not isinstance(value, str) or value not in PROGRAM_CHECK_VALUES:
+            raise ValidationError(
+                f"program-check value must be one of {', '.join(PROGRAM_CHECK_VALUES)}, got {value!r}"
+            )
     elif not isinstance(value, str) or value not in ACCOUNT_SETTING_VALUES:
         raise ValidationError(
             f"value must be one of {', '.join(ACCOUNT_SETTING_VALUES)}, got {value!r}"

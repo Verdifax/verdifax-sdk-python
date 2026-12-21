@@ -313,12 +313,15 @@ def test_the_settings_are_the_servers():
         "owner-reads": "setting.owner_reads",
         "hardware": "setting.hardware",
         "skip-gaps-after-clean-handoff": "setting.skip_gaps_after_clean_handoff",
+        "program-check": "setting.program_check",
     }
 
 
 def _setting_values(setting: str) -> list[str]:
     if setting == "hardware":
         return ["required", "not_required", "required:aws-sev-snp"]
+    if setting == "program-check":
+        return ["required", "not_required"]
     return ["allowed", "blocked"]
 
 

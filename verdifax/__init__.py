@@ -29,7 +29,13 @@ from typing import (
     Union as _Union,
 )
 
-from ._requests import MAX_BATCH_ROWS, DeletedJobLinks, RunDeletion, format_provider_payload
+from ._requests import (
+    MAX_BATCH_ROWS,
+    DeletedJobLinks,
+    RunDeletion,
+    format_provider_payload,
+    program_record_hash,
+)
 from ._retry import DEFAULT_MAX_RETRIES
 from ._rule_in_force import RuleInForce, rule_in_force
 from ._summaries import (
@@ -362,6 +368,7 @@ __all__ = [
     "generate_request_key",
     "hmac_sha256_reference",
     "owner_change_preimage",
+    "program_record_hash",
     "policy_activation_approval",
     "policy_activation_preimage",
     "request_key_change_preimage",
