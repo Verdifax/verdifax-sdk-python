@@ -71,7 +71,14 @@ SIGNAL_KINDS = (
     # A successful run, so the feed is a complete account ledger. From
     # round 64 its entry carries setup_hash, the run's setup fingerprint,
     # when the policy in force watches the setup, and so does a refused
-    # run's receipt context when the watch counts refused runs.
+    # run's receipt context when the watch counts refused runs. Its entry
+    # carries rules_at_seal only when the account's hardware requirement or
+    # program check changed, or the program record the run named was
+    # revoked, while the run was in flight: hardware and program_check, each
+    # with its value and source (account, default or server), state the
+    # rules in force when the run was sealed, and program_record is present
+    # only with the value revoked. The run's own record still states the
+    # rules it started with.
     "run.sealed",
     # A sign-off or policy change the public log never confirmed: its place
     # in its chain is closed by a sealed, anchored record naming the entry

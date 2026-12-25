@@ -1,0 +1,80 @@
+{
+ "_comment": "Round 69, N58: a run.sealed record carries rules_at_seal when the account's hardware requirement, its program check or the program record the run named changed between the run's start and its seal. hardware and program_check are both present whenever the field is, and state the rules in force at the seal; program_record is present only with the value revoked. run_sealed_hash is SHA-256 over length-prefixed parts (decimal byte length, a colon, the bytes): format, run_id as a decimal, record_hash, job_id, step_id, sealed_at, the word signal, signal_account, signal_sequence as a decimal, signal_previous_hash, then only when present signoff_required=true, setup_hash=<hash>, the word signoff_target with within as a decimal, compare and notice, and last rules_at_seal.hardware=<value>, rules_at_seal.hardware_source=<source>, rules_at_seal.program_check=<value>, rules_at_seal.program_check_source=<source> and, only when present, rules_at_seal.program_record=revoked. A record without the field hashes as it did before the field existed. The server and the verifier read this same file in a test.",
+ "records": [
+  {
+   "name": "no rules_at_seal: the rules did not change while the run ran",
+   "record": {
+    "format": "verdifax.run-sealed.v1",
+    "run_id": 4201,
+    "record_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sealed_at": "2026-12-24T10:00:00.000000001Z",
+    "signal": {
+     "signal_account": "account-7",
+     "signal_sequence": 12,
+     "signal_previous_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "run_sealed_hash": "5a3319ba86c8889e6094d23804e02cd39890c9ce2780d8beb0630c452153ca11"
+   }
+  },
+  {
+   "name": "rules_at_seal without program_record, after every other optional field",
+   "record": {
+    "format": "verdifax.run-sealed.v1",
+    "run_id": 4202,
+    "record_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "job_id": "loan-69",
+    "step_id": "intake",
+    "sealed_at": "2026-12-24T10:00:01.25Z",
+    "signal": {
+     "signal_account": "account-7",
+     "signal_sequence": 14,
+     "signal_previous_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "signoff_required": true,
+    "setup_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "signoff_target": {
+     "within": 3600,
+     "compare": "first_signoff",
+     "notice": "both"
+    },
+    "rules_at_seal": {
+     "hardware": {
+      "value": "required:aws-sev-snp",
+      "source": "account"
+     },
+     "program_check": {
+      "value": "required",
+      "source": "default"
+     }
+    },
+    "run_sealed_hash": "e8b6cd97b514344ddaa6635c1cb6dce97bb419f1ff33739ae47d144c40bfb9ce"
+   }
+  },
+  {
+   "name": "rules_at_seal with program_record revoked",
+   "record": {
+    "format": "verdifax.run-sealed.v1",
+    "run_id": 4203,
+    "record_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "sealed_at": "2026-12-24T10:00:02Z",
+    "signal": {
+     "signal_account": "account-7",
+     "signal_sequence": 16,
+     "signal_previous_hash": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "rules_at_seal": {
+     "hardware": {
+      "value": "not_required",
+      "source": "default"
+     },
+     "program_check": {
+      "value": "required",
+      "source": "account"
+     },
+     "program_record": "revoked"
+    },
+    "run_sealed_hash": "b90372d721ae6ede5315acbf691ca1e07e9a051aec03acbf9e6c9847683f396f"
+   }
+  }
+ ]
+}
