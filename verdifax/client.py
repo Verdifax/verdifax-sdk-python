@@ -1174,7 +1174,8 @@ class VerdifaxClient:
             (``required``, ``not_required`` or ``required:`` with platforms)
             and ``source`` (``account`` when the owner chose it, ``default``
             when the owner has not, ``server`` when the server requires
-            hardware for every run), and ``skip_gaps_after_clean_handoff``,
+            hardware for every run except a determinism check), and
+            ``skip_gaps_after_clean_handoff``,
             ``allowed`` or ``blocked`` (see :meth:`set_account_setting`).
         """
         return self._get_json(ACCOUNT_PATH)
@@ -1211,6 +1212,9 @@ class VerdifaxClient:
         ``not_required`` (such a run seals without one, and its record says
         so) or ``required:aws-sev-snp`` (required, and only from that
         platform). Each run's record discloses the requirement it ran under.
+        A determinism check is the exception: it takes no hardware report,
+        whatever the requirement, and its records disclose no hardware
+        requirement.
         While ``skip-gaps-after-clean-handoff`` is ``allowed``, the account
         skips its restore gaps after a handoff that lost nothing (the machine
         that stopped did so in order, and the restored database holds every
@@ -2056,8 +2060,10 @@ class VerdifaxClient:
             program_version: The owner's label for this version, 1 to 64 bytes.
             program_hash: 64 lowercase hex characters: the SHA-256 of the
                 program's content as the owner defines it.
-            hardware_class: ``SEV_SNP_VM`` (a run must carry a verified
-                hardware report), ``NONE_DEVELOPMENT`` (with or without) or
+            hardware_class: ``SEV_SNP_VM`` (the program runs only on a
+                server that can make hardware reports; the account's
+                hardware requirement decides whether a run must carry
+                one), ``NONE_DEVELOPMENT`` (with or without hardware) or
                 ``TPM2_PHYSICAL`` (refused at run time until attestable).
             routes: The routes the program may run on, 1 to 256, each once.
             account_id: The account's label, such as ``account-7``. Without

@@ -641,9 +641,10 @@ ACCOUNT_PROGRAMS_PATH = "/account/programs"
 ACCOUNT_PROGRAMS_REVOKE_PATH = "/account/programs/revoke"
 PROGRAM_REGISTERED_CHANGE = "program.registered"
 PROGRAM_REVOKED_CHANGE = "program.revoked"
-# SEV_SNP_VM: a run of the program must carry a verified hardware report.
-# NONE_DEVELOPMENT: a run may run with or without hardware. TPM2_PHYSICAL is
-# registered but refused at run time until it is attestable.
+# SEV_SNP_VM: the program runs only on a server that can make hardware
+# reports; whether a run must carry a verified one is the account's hardware
+# requirement. NONE_DEVELOPMENT: a run may run with or without hardware.
+# TPM2_PHYSICAL is registered but refused at run time until it is attestable.
 PROGRAM_HARDWARE_CLASSES = ("SEV_SNP_VM", "NONE_DEVELOPMENT", "TPM2_PHYSICAL")
 _PROGRAM_MAX_VERSION_BYTES = 64
 _PROGRAM_MAX_ROUTES = 256

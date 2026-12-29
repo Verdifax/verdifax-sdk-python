@@ -168,7 +168,11 @@ class Job(_JobMap):
                 later step can name it. A step whose run failed (a 422 that
                 carries no stored deny, halt or attestation-gap receipt,
                 whatever stage it names) is not recorded: the server gives
-                the step back, so send it again under the same step id.
+                the step back, so send it again under the same step id. A
+                step the account's program check refused is recorded as any
+                refused step is, and may also be sent again under the same
+                step id while no other step follows it; the later run then
+                takes its place in the map.
             APIError: As :meth:`VerdifaxClient.attest` raises it.
             ConnectionError: If the API was unreachable. Nothing is recorded,
                 though the server may have run the step.

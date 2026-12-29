@@ -78,7 +78,9 @@ SIGNAL_KINDS = (
     # with its value and source (account, default or server), state the
     # rules in force when the run was sealed, and program_record is present
     # only with the value revoked. The run's own record still states the
-    # rules it started with.
+    # rules it started with. From verifier v0.52.0's server release on, the
+    # receipt of a refused, halted or failed run carries rules_at_seal the
+    # same way, in its receipt_context.
     "run.sealed",
     # A sign-off or policy change the public log never confirmed: its place
     # in its chain is closed by a sealed, anchored record naming the entry

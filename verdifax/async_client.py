@@ -1147,8 +1147,10 @@ class AsyncVerdifaxClient:
             program_version: The owner's label for this version, 1 to 64 bytes.
             program_hash: 64 lowercase hex characters: the SHA-256 of the
                 program's content as the owner defines it.
-            hardware_class: ``SEV_SNP_VM`` (a run must carry a verified
-                hardware report), ``NONE_DEVELOPMENT`` (with or without) or
+            hardware_class: ``SEV_SNP_VM`` (the program runs only on a
+                server that can make hardware reports; the account's
+                hardware requirement decides whether a run must carry
+                one), ``NONE_DEVELOPMENT`` (with or without hardware) or
                 ``TPM2_PHYSICAL`` (refused at run time until attestable).
             routes: The routes the program may run on, 1 to 256, each once.
             account_id: The account's label, such as ``account-7``. Without
