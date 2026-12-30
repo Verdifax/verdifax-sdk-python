@@ -278,7 +278,9 @@ def server_shape() -> dict[str, set[str]]:
         "request_signature": server_fields(
             "internal/api/request_signature.go", "requestSignatureInput"
         ),
-        "job": server_fields("internal/artifacts/job.go", "JobLink"),
+        # The server states blocked_attempt_hash in the job block it seals
+        # and refuses a request that sends it, so it is no request field.
+        "job": server_fields("internal/artifacts/job.go", "JobLink") - {"blocked_attempt_hash"},
         "policy_context": server_fields("internal/api/policy_gate.go", "policyContextInput"),
         "policy_context.data_quality": server_fields("internal/psleval/inputs.go", "DataQuality"),
         "policy_context.data_quality.checks": server_fields(

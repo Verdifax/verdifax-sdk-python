@@ -1023,12 +1023,16 @@ class DeletedJobLinks(TypedDict, total=False):
     The records it followed (``previous_record_hashes``, at most 64), its
     links to other accounts' records (``external_previous``, at most 16),
     each sorted with no repeats, and whether it closed the job (``final``).
-    Each is left out when empty or false.
+    Each is left out when empty or false. ``blocked_attempt_hash`` is the
+    receipt hash of the program refusal the deleted step was sent again
+    after, as the server sealed it in the step's job block; it is left out
+    when the step was not sent again after one.
     """
 
     previous_record_hashes: list[str]
     external_previous: list[str]
     final: bool
+    blocked_attempt_hash: str
 
 
 # The limits of a job step's links (the orchestrator's MaxJobPrevious and
@@ -1083,8 +1087,9 @@ def run_deletion(record: Any, source: str) -> RunDeletion:
         VerdifaxError: If it is not an object, its ``run_id`` is not a whole
             number, its ``log_entries`` is not a list of strings, or its
             ``job_links`` is not an object whose lists are sorted, distinct
-            64 lowercase hex hashes within their limits and whose ``final``
-            is a bool, or it carries ``job_links`` without a ``job_id``.
+            64 lowercase hex hashes within their limits, whose ``final``
+            is a bool and whose ``blocked_attempt_hash`` is such a hash, or
+            it carries ``job_links`` without a ``job_id``.
     """
     if not isinstance(record, dict):
         raise VerdifaxError(f"{source} has a run deletion that is not an object")
@@ -1136,6 +1141,12 @@ def _check_job_links(links: Any, source: str) -> None:
     final = links.get("final")
     if final is not None and not isinstance(final, bool):
         raise VerdifaxError(f"{source} has a run deletion whose job_links.final is not a bool")
+    blocked = links.get("blocked_attempt_hash")
+    if blocked is not None and (not isinstance(blocked, str) or not _HASH64.fullmatch(blocked)):
+        raise VerdifaxError(
+            f"{source} has a run deletion whose job_links.blocked_attempt_hash is not a "
+            "64 character lowercase hex hash"
+        )
 
 
 def admin_run_deletion_answer(response_body: Any) -> dict[str, Any]:

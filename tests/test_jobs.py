@@ -612,6 +612,10 @@ def test_job_block_is_stable_when_applied_twice():
     [
         ("job", "must be a mapping"),
         ({"job_id": "j", "step_id": "s", "typo": 1}, "unknown fields: typo"),
+        (
+            {"job_id": "j", "step_id": "s", "blocked_attempt_hash": HASH_A},
+            "blocked_attempt_hash is stated by the server",
+        ),
         ({"job_id": "j", "step_id": "s", "final": "false"}, "final must be a bool"),
         ({"job_id": "j", "step_id": "s", "previous_record_hashes": HASH_A}, "list of strings"),
         ({"job_id": "j", "step_id": "s", "external_previous": [1]}, "list of strings"),
@@ -1070,19 +1074,19 @@ async def test_async_exports_send_job_id():
 
 
 def test_version_is_1_17_0_in_the_package_and_the_user_agent():
-    assert __version__ == "1.23.2"
+    assert __version__ == "1.24.0"
     pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.23.2"' in pyproject
+    assert 'version = "1.24.0"' in pyproject
     seen: list[httpx.Request] = []
     sync_client(responder(seen), signing_key=None).health()
-    assert seen[0].headers["User-Agent"] == "verdifax-python/1.23.2"
+    assert seen[0].headers["User-Agent"] == "verdifax-python/1.24.0"
 
 
 async def test_async_user_agent_names_the_version():
     seen: list[httpx.Request] = []
     async with async_client(responder(seen), signing_key=None) as client:
         await client.health()
-    assert seen[0].headers["User-Agent"] == "verdifax-python/1.23.2 (async)"
+    assert seen[0].headers["User-Agent"] == "verdifax-python/1.24.0 (async)"
 
 
 def test_new_names_are_exported():

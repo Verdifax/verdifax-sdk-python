@@ -20,6 +20,7 @@ _JOB_NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _JOB_FIELDS = frozenset(
     {"job_id", "step_id", "previous_record_hashes", "external_previous", "final"}
 )
+_BLOCKED_ATTEMPT_FIELD = "blocked_attempt_hash"
 # Every top-level key of a run request. The server refuses a key it does not
 # define (400) unless the request asks lenient=1, which drops it with no
 # error: the client refuses it first, before anything is sent. Tests hold this
@@ -167,12 +168,22 @@ def job_block(job: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
     Raises:
         ValidationError: If a name is invalid, ``final`` is not a ``bool``,
             a hash list is not a ``list`` of strings, or a field is unknown.
-            A typo must never silently drop a link.
+            A typo must never silently drop a link. Also if the block carries
+            ``blocked_attempt_hash``: the server states that field of a sealed
+            job block when a refused step is sent again, and a request never
+            sends it.
     """
     if job is None:
         return None
     if not isinstance(job, Mapping):
         raise ValidationError(f"job must be a mapping, got {type(job).__name__}")
+    # The server states this field of a sealed job block when a refused step
+    # is sent again; a request never carries it.
+    if _BLOCKED_ATTEMPT_FIELD in job:
+        raise ValidationError(
+            f"job {_BLOCKED_ATTEMPT_FIELD} is stated by the server when a refused step "
+            "is sent again, and cannot be sent"
+        )
     unknown = sorted(str(name) for name in job if name not in _JOB_FIELDS)
     if unknown:
         raise ValidationError(f"job has unknown fields: {', '.join(unknown)}")

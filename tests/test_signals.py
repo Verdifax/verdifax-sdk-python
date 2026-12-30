@@ -1784,7 +1784,11 @@ def test_job_links_are_read_as_sent_and_a_tombstone_without_them_too():
     assert "job_links" not in got["events"][3]["data"]["deleted"]
     hints = typing.get_type_hints(verdifax.RunDeletion, include_extras=True)
     assert hints["job_links"] == NotRequired[verdifax.DeletedJobLinks]
-    assert set(verdifax.DeletedJobLinks.__annotations__) == set(JOB_LINKS)
+    # The three links a step held, and the refusal the server states for a
+    # step sent again (verifier v0.53.0's server release).
+    assert set(verdifax.DeletedJobLinks.__annotations__) == set(JOB_LINKS) | {
+        "blocked_attempt_hash"
+    }
 
 
 TOO_MANY = [format(n, "064x") for n in range(65)]
@@ -1992,6 +1996,15 @@ def test_the_readme_states_the_signal_feed_facts():
 
 def test_the_changelog_opens_with_the_newest_release_and_the_earlier_releases_follow():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    opening = changelog.split("\n## ", 2)[1]
+    assert opening.startswith("1.24.0\n")
+    for phrase in (
+        "A refusal that was sent again stays in its job",
+        "blocked_attempt_hash",
+        "verdifax-python/1.24.0",
+    ):
+        assert phrase in opening, phrase
+    changelog = "\n## ".join([changelog.split("\n## ", 2)[0], changelog.split("\n## ", 2)[2]])
     opening = changelog.split("\n## ", 2)[1]
     assert opening.startswith("1.23.2\n")
     for phrase in (

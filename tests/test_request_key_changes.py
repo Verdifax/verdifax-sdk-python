@@ -500,6 +500,25 @@ def test_delete_run_keeps_a_job_steps_job_links_as_sent():
     assert result == answered[0]
 
 
+def test_delete_run_keeps_the_blocked_attempt_of_a_step_sent_again():
+    """A deleted step sent again after a program refusal keeps the refusal's hash."""
+    links = {"ends": "record", "blocked_attempt_hash": "9" * 64}
+
+    def sent_again(record: dict[str, Any]) -> None:
+        record.update(job_id="job-1", step_id="s2", job_links=links)
+
+    result = sync_client(owner_server([], [], sent_again)).delete_run(
+        RUN_ID, RECORD_HASH, "account-7"
+    )
+    assert result["run_deletion"]["job_links"] == links
+
+    def bad(record: dict[str, Any]) -> None:
+        record.update(job_id="job-1", step_id="s2", job_links={"blocked_attempt_hash": "9"})
+
+    with pytest.raises(VerdifaxError, match="job_links.blocked_attempt_hash is not a 64"):
+        sync_client(owner_server([], [], bad)).delete_run(RUN_ID, RECORD_HASH, "account-7")
+
+
 def test_deletions_refuse_malformed_job_links():
     def bad(record: dict[str, Any]) -> None:
         record.update(job_id="job-1", step_id="s2", job_links={"final": "yes"})
